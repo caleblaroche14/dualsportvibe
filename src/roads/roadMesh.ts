@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enhance } from '../graphics/materials';
 import { SURFACES } from '../physics/world';
 import type { Terrain } from '../world/terrain';
 import { detailShader } from '../world/terrainMesh';
@@ -28,7 +29,8 @@ export function roadMaterial(yellow: boolean) {
           diffuseColor.rgb *= 1. - .16 * (1. - smoothstep(.0, .5, abs(a - vRoad.z * .5)));
         }`);
     };
-  return mat;
+  mat.userData.key = yellow;
+  return enhance(mat, 'road');
 }
 
 /** Crisp pavement and paint, draped on the terrain. Dirt and gravel are painted into the ground instead. */

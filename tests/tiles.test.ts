@@ -24,7 +24,7 @@ const shared = (a: number[], b: number[]) => a.filter((n) => b.includes(n)).leng
 it('puts back a T junction the tile left out', () => {
   const [a, b] = ways(tile(layer('transportation', [road([[[0, 1000], [4000, 1000]]]), road([[[2000, 1001], [2000, 3000]]], { surface: 'unpaved' })])));
   expect(a.nodes).toHaveLength(3); expect(shared(a.nodes!, b.nodes!)).toBe(1);
-  expect(b.tags!.surface).toBe('gravel');
+  expect(b.tags!.surface).toBe('dirt');
 });
 it('joins crossroads, but not a bridge over another road', () => {
   const cross = (t: object) => ways(tile(layer('transportation', [road([[[0, 1000], [4000, 1000]]]), road([[[2000, 0], [2000, 3000]]], t)])));

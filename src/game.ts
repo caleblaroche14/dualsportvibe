@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { PHONE } from './phone';
+import { GFX, LOOKS, saveGraphics } from './graphics/settings';
+import { WEATHER } from './graphics/weather';
+import { Graphics } from './graphics/world';
 import { touchControls } from './input/touch';
 import { BigMap } from './ui/bigMap';
 import { MiniMap, type MapWorld } from './ui/miniMap';
@@ -29,12 +32,13 @@ import { buildTuning } from './ui/tuning';
 import { buildDemo, scatter, type Plant } from './world/demoTrack';
 import { buildEndless, REPEAT, ROAD_NAME } from './world/endlessRoad';
 import { Grass } from './world/grass';
+import { laneFinder } from './world/lanes';
 import { buildMountain, LAKE, PEAK, SHORE, type Mountain } from './world/mountain';
 import { Pages, type Edit } from './world/pages';
 import { Scenery, SUN } from './world/scenery';
 import { Terrain } from './world/terrain';
 import { TerrainMesh } from './world/terrainMesh';
-import { Forest } from './world/trees';
+import { Forest, KIND, TreeSet } from './world/trees';
 import { Water } from './world/water';
 
 const TICK = 1 / 120;
@@ -62,6 +66,9 @@ export class Game {
   private demoLine?: { x: number; z: number; tx: number; tz: number }[];
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private graphics: Graphics;
+  /** The simple plants of the demo and the endless road, which V2 grows properly. */
+  private plants: Plant[] = [];
   private camera = new THREE.PerspectiveCamera(60, 1, 0.08, 5600);
   private start = { x: 0, z: 0, yaw: 0 };
   private ground?: TerrainMesh;
@@ -108,6 +115,8 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
 
+    this.graphics = new Graphics(this.renderer, this.scene, SUN);
+    this.graphics.ground = (x, z) => this.terrain.heightAt(x, z); this.graphics.thunder = (away) => this.audio.thunder(away);
     this.menu = new Menu({
       bike: (i) => this.setBike(i),
       go: () => { void this.audio.start(this.bike.spec); this.showMenu(false); },
@@ -118,6 +127,7 @@ export class Game {
       again: () => { if (this.lastPlace) void this.rideAt(this.lastPlace.req, this.lastPlace.edits); },
       start: (k) => void this.startDemo(k),
       mode: (m) => this.setMode(m),
+      look: () => this.relook(),
     });
     this.editor = new Editor(this.terrain, this.camera, canvas, this.input, {
       rideHere: (x, z, yaw) => { this.bike.place(x, z, yaw); this.toggleEditor(); },
@@ -146,6 +156,7 @@ export class Game {
     this.scene.add(this.effects.group);
     this.editor.addTo(this.scene);
     this.lastPlace = await loadSavedPlace();
+    this.graphics.apply();
     await this.useDemo(); // something to look at behind the question
     this.setBike(0);
     this.menu.markMode(this.mode);
@@ -162,6 +173,7 @@ export class Game {
   private dress(plants: Plant[], view: number, flat = false, clear?: number) {
     this.ground?.dispose(); this.scenery?.dispose(); this.roads?.dispose(); this.ground = this.roads = undefined;
     this.water?.dispose(); this.forest?.dispose(); this.grass?.dispose(); this.water = this.forest = this.grass = this.around = undefined;
+    this.plants = plants;
     this.ground = new TerrainMesh(this.terrain, flat, view);
     this.scenery = new Scenery(this.scene, this.terrain, plants, view, clear);
     this.scene.add(this.ground.group);
@@ -179,6 +191,7 @@ export class Game {
     const restored = await loadTerrain(t);
     t.setObstacles(trunks);
     this.start = start;
+    t.lane = laneFinder([{ line: line.flatMap((p) => [p.x, p.z]), half: 4, surface: 1 }]);
     this.dress(plants, 420);
     this.arrive();
     return restored;
@@ -210,6 +223,9 @@ export class Game {
     const m = this.mountain = buildMountain(this.terrain);
     await loadTerrain(this.terrain, MOUNTAIN);
     this.start = m.start;
+    const runs: number[][] = [[]]; // the dirt parts of the trail
+    for (const p of m.line) if (p.paved) { if (runs[runs.length - 1].length) runs.push([]); } else runs[runs.length - 1].push(p.x, p.z);
+    this.terrain.lane = laneFinder(runs.map((line) => ({ line, half: 1.6, surface: 1 })));
     this.dress(m.plants, FAR_VIEW, false, 0.08); // thin haze from close up, but you can see right across the valley
     this.roads = new RoadMesh([m.road], this.terrain, true);
     this.water = new Water(m.streams, this.scene.fog as THREE.Fog, SUN);
@@ -272,6 +288,7 @@ export class Game {
   }
 
   private arrive() {
+    this.grow();
     this.chart();
     const kind = this.place ? 'place' : this.endless ? 'endless' : this.mountain ? 'mountain' : 'demo';
     this.menu.markWorld(kind, this.place?.req.name);
@@ -345,6 +362,29 @@ export class Game {
     b.place(x * 0.999, z * 0.999, yaw + Math.PI); this.settle();
   }
 
+  // --------------------------------------------------------------- graphics
+  /** In V2, real trees and grass stand in for the simple ones on the demo track and the endless road. */
+  private grow() {
+    if (this.place || this.mountain) return;
+    this.forest?.dispose(); this.grass?.dispose(); this.forest = this.grass = undefined;
+    if (!GFX.on) return;
+    const set = new TreeSet(this.terrain.size + 16);
+    this.plants.forEach((p, i) => {
+      const k = p.kind === 'pine' ? (i % 3 ? KIND.pine : KIND.spruce) : p.kind === 'rock' ? KIND.boulder : i % 4 ? KIND.bush : KIND.sage;
+      set.add(p.x, p.z, p.scale * (p.kind === 'pine' ? 0.5 : p.kind === 'rock' ? 1.1 : 0.95), p.rot, k);
+    });
+    set.finish();
+    this.forest = new Forest(set, this.terrain, this.endless ? 900 : 420);
+    this.grass = new Grass(this.terrain, (x, z, _y, c) => { const patch = Math.sin(x * 0.043 + Math.sin(z * 0.031) * 2) * Math.cos(z * 0.052) * 0.5 + 0.5; c.grass = 0.5 + 0.3 * patch; c.tall = patch * 0.35; c.fern = 0; c.flower = patch * 0.25; });
+    this.scene.add(this.forest.group, this.grass.group);
+  }
+  /** After Graphics V1 or V2 is picked, or a slider moves. */
+  private relook() {
+    this.graphics.apply(); this.scenery?.look(); this.forest?.look(); this.place?.look();
+    if (this.mountain) this.grass = this.grass?.again();
+    this.grow(); this.resize(); this.menu.markLook(); saveGraphics();
+  }
+
   // ------------------------------------------------------------------ setup
   setBike(i: number) {
     const old = this.bike;
@@ -412,6 +452,7 @@ export class Game {
       case 'remount': this.backToRoad(); break;
       case 'pickUp': b.remount(); this.settle(); break;
       case 'mode': this.setMode(nextMode(this.mode)); this.hud.toast(MODES[this.mode]); break;
+      case 'look': GFX.on = !GFX.on; this.relook(); this.hud.toast(LOOKS[GFX.on ? 'v2' : 'v1']); break;
       case 'map': this.input.release(); this.bigMap.show(b); break;
       case 'restart': this.restart(); break;
       case 'camera': this.rig.next(); this.showView(); break;
@@ -491,7 +532,8 @@ export class Game {
     if (riding) this.effects.update(b, dt * this.timeScale, this.renderer.domElement.height);
     if (this.editor.active) this.editor.update(dt); else this.rig.update(b, p, dt);
     this.scenery?.follow(this.editor.active ? b.pos : p.pos, this.camera.position, dt);
-    this.forest?.update(this.camera.position); this.grass?.update(this.camera.position, dt);
+    const slid = this.endless?.at ?? 0, eye = _e.copy(this.camera.position); eye.x -= slid; // the endless road moves its plants along
+    if (this.forest) { this.forest.group.position.x = slid; this.forest.update(eye); } if (this.grass) { this.grass.group.position.x = slid; this.grass.update(eye, dt); }
     this.ground?.update(this.camera.position); this.place?.update(b.pos.x, b.pos.z, this.camera.position, dt);
     if (this.endless && (this.whereTimer -= dt) < 0) {
       this.whereTimer = 0.4;
@@ -514,10 +556,10 @@ export class Game {
       const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1;
       this.around = listen(this.mountain.streams, SHORE, PEAK.rise, b.pos.x, b.pos.y, b.pos.z, -f.z / l, f.x / l);
     }
-    this.audio.update(b, !riding, this.around);
+    this.audio.update(b, !riding, this.around, GFX.on ? WEATHER.now.rain : 0, GFX.on ? WEATHER.now.wind : 0);
     if (!this.hud.el.hidden) { this.hud.update(b, this.rider, this.fps); this.map.update(b, dt); }
     this.bigMap.draw();
-    this.renderer.render(this.scene, this.camera);
+    this.graphics.render(this.camera, dt);
   }
 
   private resize() {
@@ -528,4 +570,4 @@ export class Game {
     void this.canvas;
   }
 }
-const _f = new THREE.Vector3();
+const _f = new THREE.Vector3(), _e = new THREE.Vector3();

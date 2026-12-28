@@ -188,7 +188,7 @@ export function tileElements(b: Uint8Array, tx: number, ty: number, nodes: Nodes
     if (f.kind !== 2 || t.brunnel === 'tunnel') continue;
     const highway = c === 'minor' ? 'unclassified' : c === 'raceway' ? 'service' : c === 'path' ? (sub === 'path' || sub === 'bridleway' ? sub : '') : c;
     if (!highway) continue;
-    const small = c === 'path' || c === 'track', surface = t.surface === 'paved' ? 'paved' : t.surface === 'unpaved' && !small ? 'gravel' : '';
+    const small = c === 'path' || c === 'track', surface = t.surface === 'paved' ? 'paved' : t.surface === 'unpaved' && !small ? 'dirt' : '';
     const tags = { highway: highway + (Number(t.ramp) === 1 ? '_link' : ''), ...(surface && { surface }), ...(Number(t.oneway) && { oneway: 'yes' }), ...(t.brunnel === 'bridge' && { bridge: 'yes' }) };
     for (const part of f.parts) for (const p of clipLine(part)) roads.push({ p, tags, bridge: t.brunnel === 'bridge' });
   }

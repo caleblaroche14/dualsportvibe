@@ -1,11 +1,13 @@
 import { PHONE } from '../phone';
 import * as THREE from 'three';
+import { enhance } from '../graphics/materials';
 import type { Obstacle } from '../physics/world';
 import type { Mass } from '../roads/buildings';
 import { PAGE, type Road } from '../roads/build';
 import { sampleSkin, toneOf, type Skin } from '../roads/dress';
 import { RoadIndex, type PlaceRequest } from '../roads/place';
 import type { FromWorker, PageData, ToWorker } from '../roads/place.worker';
+import { laneFinder, type LaneAt } from './lanes';
 import { RoadMesh, roadMaterial } from '../roads/roadMesh';
 import { Grass } from './grass';
 import { SUN } from './scenery';
@@ -101,6 +103,8 @@ export class Pages {
     t.resetWindow(WINDOW, this.middle(s.x), this.middle(s.z));
     const skin = (x: number, z: number) => this.pages.get(keyOf(pageOf(x), pageOf(z)))?.skin, v = [0, 0, 0, 0];
     t.tone = toneOf(skin);
+    const lanes = new WeakMap<Page, LaneAt>();
+    t.lane = (x, z, out) => { const p = this.pages.get(keyOf(pageOf(x), pageOf(z))); if (!p) return false; let f = lanes.get(p); if (!f) lanes.set(p, (f = laneFinder(p.roads))); return f(x, z, out); };
     t.findObstacles = (x, z) => this.obstacles(x, z);
     this.ground = new TerrainMesh(t, false, see, true);
     this.forest = new Forest(undefined, t, see, 0.22, 420);
@@ -241,12 +245,14 @@ export class Pages {
     return list;
   }
 
+  /** After the graphics change. */
+  look() { if (this.live) { this.forest.look(); this.grass = this.grass.again(); } }
   private askBack(x: number, z: number) { x = Math.round(x / 256) * 256; z = Math.round(z / 256) * 256; this.backAsked.set(x, z); this.send({ far: [x, z] }); }
   private showBack(m: Extract<FromWorker, { far: Patch }>) {
     const Q = 208, idx = new Uint32Array(Q * Q * 6); let o = 0;
     for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const a = j * (Q + 1) + i, c = a + Q + 1; idx.set([a, c, a + 1, a + 1, c, c + 1], o); o += 6; }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(m.far.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.far.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(m.far.col, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.setAttribute('position', new THREE.BufferAttribute(m.far.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.far.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(m.far.col, 3)); g.setAttribute('kind', new THREE.BufferAttribute(m.far.kind, 4, true)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(m.x, 0, m.z), m.size);
     this.backAt.set(m.x, m.z);
     if (this.back) { this.back.geometry.dispose(); this.back.geometry = g; return; }
@@ -257,6 +263,7 @@ export class Pages {
         // Step aside wherever the real ground is loaded.
         .replace('#include <color_fragment>', `vec2 pg = floor(vWp.xz / ${PAGE.toFixed(1)}); ivec2 ip = ivec2(pg) & ${SPAN - 1};\nif (distance(held[ip.y * ${SPAN} + ip.x], pg) < .5) discard;\n#include <color_fragment>`);
     };
+    enhance(mat, 'ground'); mat.userData.key = 'back';
     this.back = new THREE.Mesh(g, mat); this.back.receiveShadow = false;
     this.group.add(this.back);
   }
@@ -291,5 +298,5 @@ function buildingMaterial() {
         diffuseColor.rgb *= mix(.55, 1., smoothstep(-.2, .1, vWall.y));   // footings
       }`);
   };
-  return m;
+  return enhance(m, 'building');
 }

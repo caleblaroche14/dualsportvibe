@@ -3,7 +3,8 @@ import { BIKES } from '../physics/specs';
 import { findPlace } from '../roads/osm';
 import { MapPicker } from './mapPicker';
 import type { Mode } from './modes';
-import { lensPanel, loadPrefs, prefsPanel } from './prefs';
+import { GFX } from '../graphics/settings';
+import { graphicsPanel, lensPanel, loadPrefs, prefsPanel } from './prefs';
 
 /** Good places to start, all checked to load. */
 const PLACES: [string, number, number][] = [
@@ -15,19 +16,19 @@ export interface Pick { lat: number; lon: number; size: number; name: string }
 const EASY_CONTROLS: [string, string][] = [
   ['Gas', 'W'], ['Brake, hold to back up', 'S'], ['Steer', 'A D'], ['Steer (same thing)', '← →'], ['Skid the rear', 'Space'],
   ['Wheelie: sit back on the gas', '↓'], ['Nose up or down in the air', '↓ ↑'], ['Crouch, release to hop', 'C'],
-  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Back to start', 'Backspace'], ['Swap V1, V2, V3', 'H'], ['Change camera view', 'V'], ['Swap bike', 'B'],
+  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Back to start', 'Backspace'], ['Swap V1, V2, V3', 'H'], ['Swap graphics V1, V2', 'J'], ['Change camera view', 'V'], ['Swap bike', 'B'],
   ['Full map', 'K'], ['Shift yourself, up, down', 'E Q'], ['Auto shift', 'T'], ['Terrain editor', 'Tab'], ['Mute', 'M'], ['mph, km/h', 'U'],
 ];
 const MIX_CONTROLS: [string, string][] = [
   ['Gas', 'W'], ['Brakes, hold to back up', 'S'], ['Lock the rear brake', 'Space'], ['Steer', 'A D'], ['Lean your body (tap: one step that stays, hold: all the way)', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'],
   ['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Half gas or brake', 'F'], ['Crouch, release to pop', 'C'], ['Stand, sit', 'Z'],
-  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Back to start', 'Backspace'], ['Swap V1, V2, V3', 'H'], ['Change camera view', 'V'], ['Full map', 'K'], ['Swap bike', 'B'],
+  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Back to start', 'Backspace'], ['Swap V1, V2, V3', 'H'], ['Swap graphics V1, V2', 'J'], ['Change camera view', 'V'], ['Full map', 'K'], ['Swap bike', 'B'],
   ['Auto shift', 'T'], ['Terrain editor', 'Tab'], ['Mute', 'M'], ['mph, km/h', 'U'],
 ];
 const CONTROLS: [string, string][] = [
   ['Throttle', 'W'], ['Front brake', 'S'], ['Rear brake', 'Space'], ['Turn bars left, right', 'A D'], ['Lean (tap: one step that stays, hold: all the way)', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'],
   ['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Half throttle or brake', 'F'], ['Crouch, release to pop', 'C'], ['Stand, sit', 'Z'],
-  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Swap V1, V2, V3', 'H'], ['Full map', 'K'], ['Back to start', 'Backspace'], ['Change camera view', 'V'], ['Terrain editor', 'Tab'], ['Swap bike', 'B'],
+  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Swap V1, V2, V3', 'H'], ['Swap graphics V1, V2', 'J'], ['Full map', 'K'], ['Back to start', 'Backspace'], ['Change camera view', 'V'], ['Terrain editor', 'Tab'], ['Swap bike', 'B'],
   ['Auto shift', 'T'], ['Tuning panel', 'G'], ['Telemetry', 'L'], ['Mute', 'M'], ['mph, km/h', 'U'],
 ];
 
@@ -40,12 +41,13 @@ const keyList = (list: [string, string][]) => PHONE ? `<div class="keys">${TOUCH
 export class Menu {
   private el = document.getElementById('menu')!;
   private sync = () => {};
+  private showDials = () => {};
   private map!: MapPicker;
   /** The question shown when the game loads, in place of the full menu. */
   get asking() { return this.el.classList.contains('asking'); }
   get open() { return !this.el.hidden; }
 
-  constructor(cb: { bike: (i: number) => void; go: () => void; demo: () => void; endless: () => void; mountain: () => void; place: (p: Pick) => void; again: () => void; start: (kind: Demo) => void; mode: (m: Mode) => void }) {
+  constructor(cb: { bike: (i: number) => void; go: () => void; demo: () => void; endless: () => void; mountain: () => void; place: (p: Pick) => void; again: () => void; start: (kind: Demo) => void; mode: (m: Mode) => void; look: () => void }) {
     loadPrefs();
     this.el.innerHTML = `<div class="inner"><h1>Dual Sport</h1>
       <div class="ask"><p class="question">Where do you want to ride?</p><button type="button" id="again" class="primary" hidden></button><div class="skip"><span>Skip to a demo:</span><button type="button" data-start="demo">Demo track</button><button type="button" data-start="mountain">Mountain trail</button><button type="button" data-start="endless">Endless road</button><button type="button" id="full">Bikes and settings</button></div></div>
@@ -62,6 +64,7 @@ export class Menu {
         <p class="note">You start in the middle. The square is downloaded ahead while you ride, and the map keeps loading past its edge.</p><p id="place-msg" role="status"></p>
       </section>
       <button id="go" class="primary">Ride</button>
+      <h2>Graphics</h2><div class="cards"><button data-look="v2"><b>Graphics V2</b><span>Realistic light, sky, ground, plants and water, with sliders to trade looks for speed</span></button><button data-look="v1"><b>Graphics V1</b><span>The original look, simple and quick</span></button></div><div id="dials" class="sliders" hidden></div>
       <h2>Camera</h2><div id="lens" class="sliders"></div>
       <div id="v1-help"><h2>Steering</h2><p class="note">The keys turn the handlebars, and you do the countersteering. At speed, push <b>left</b> to drop the bike <b>right</b>, then push <b>right</b> to catch it and stand it back up. Your feet help below about 9 mph. With balance help off, nothing else holds the bike up but you, so keep making small taps.</p><div id="prefs" class="sliders"></div>
       <h2>Controls</h2>${keyList(CONTROLS)}</div>
@@ -72,6 +75,7 @@ export class Menu {
     </div>`;
     this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => (b.onclick = () => cb.bike(+b.dataset.bike!)));
     this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => (b.onclick = () => cb.mode(b.dataset.mode as Mode)));
+    this.el.querySelectorAll<HTMLElement>('[data-look]').forEach((b) => (b.onclick = () => { const on = b.dataset.look === 'v2'; if (on !== GFX.on) { GFX.on = on; cb.look(); } }));
     const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!;
     const map = new MapPicker($<HTMLCanvasElement>('#pick'), () => (name = ''));
     let name = '';
@@ -79,7 +83,7 @@ export class Menu {
     this.el.querySelectorAll<HTMLElement>('[data-start]').forEach((b) => (b.onclick = () => cb.start(b.dataset.start as Demo)));
     $('#again').onclick = () => cb.again();
     $('#full').onclick = () => this.show(true);
-    const showPrefs = [prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque'])]; this.sync = () => showPrefs.forEach((f) => f()); lensPanel($('#lens'));
+    const showPrefs = [prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque'])]; this.sync = () => showPrefs.forEach((f) => f()); lensPanel($('#lens')); this.showDials = graphicsPanel($('#dials'), cb.look); this.markLook();
     const chips = (list: { name: string; lat: number; lon: number }[]) => $('#found').replaceChildren(...list.map((p) => {
       const b = document.createElement('button');
       b.textContent = p.name;
@@ -142,6 +146,11 @@ export class Menu {
     this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); });
     for (const k of ['v1', 'v2', 'v3']) this.el.querySelector<HTMLElement>(`#${k}-help`)!.hidden = k !== m;
     this.sync();
+  }
+  /** Show which graphics are on, and V2's sliders with them. */
+  markLook() {
+    this.el.querySelectorAll<HTMLElement>('[data-look]').forEach((b) => { const on = (b.dataset.look === 'v2') === GFX.on; b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); });
+    this.el.querySelector<HTMLElement>('#dials')!.hidden = !GFX.on; this.showDials();
   }
   mark(bike: number) {
     this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => b.classList.toggle('on', +b.dataset.bike! === bike));

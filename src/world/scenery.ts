@@ -1,5 +1,9 @@
 import { PHONE } from '../phone';
 import * as THREE from 'three';
+import { SunLight } from 'three/addons/lights/SunLight.js';
+import { AIR } from '../graphics/glsl';
+import { enhance, twoLooks } from '../graphics/materials';
+import { GFX, level } from '../graphics/settings';
 import { Birds } from './birds';
 import type { Terrain } from './terrain';
 import type { Plant } from './demoTrack';
@@ -13,11 +17,17 @@ export class Scenery {
   private sets: { mesh: THREE.InstancedMesh; plants: Plant[]; sink: number; x: number; z: number; see: number }[] = [];
 
   private time = { value: 0 };
+  private fill = new THREE.HemisphereLight(0xc6d8ea, 0x75664a, 1.45);
+  /** V2's sun: two shadow maps fitted to the view, sharp close by and reaching far out. */
+  private sun2 = new SunLight(0xffdcab, 6.2);
 
   constructor(private scene: THREE.Scene, private terrain: Terrain, plants: Plant[], view = 420, clear = 0.26) {
     const horizon = new THREE.Color(0xc9d6dc);
     scene.fog = new THREE.Fog(horizon, view * clear, view);
-    this.group.add(new THREE.HemisphereLight(0xc6d8ea, 0x75664a, 1.45));
+    this.group.add(this.fill, this.sun2);
+    this.sun2.position.copy(SUN).multiplyScalar(100);
+    this.sun2.shadow.bias = -0.0003; this.sun2.shadow.normalBias = 0.05; this.sun2.shadow.radius = 1.6;
+    this.sun2.shadow.getCamera(0).userData.close = true; // lets the forest draw only what this one needs
 
     const s = this.sun;
     s.castShadow = true;
@@ -58,12 +68,20 @@ export class Scenery {
           #include <colorspace_fragment>
         }`,
     }));
+    twoLooks(sky.material, () => ({ fragmentShader: `varying vec3 d; ${AIR}
+      void main(){ vec3 v = normalize(d); vec3 c = gSky(v); float s = dot(v, gSun);
+        vec2 lo = v.xz/(max(v.y,0.)+.12)*1.15 + gDrift(); float open = 1. - gHeap(lo)*smoothstep(.01,.14,v.y);
+        c += vec3(1.,.90,.72)*(smoothstep(.99955,.9998,s)*30. + pow(max(s,0.),1800.)*4.)*open;
+        gl_FragColor = vec4(c,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
     sky.frustumCulled = false;
     sky.renderOrder = -1; // first, so hills beyond the dome still draw over it
     this.group.add(sky);
     this.sky = sky;
 
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+    const mat = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), 'plain');
     const add = (kind: Plant['kind'], geo: THREE.BufferGeometry, sink: number, see = 260) => {
       // Split into blocks so only what is in view (and in the shadow window) gets drawn.
       const blocks = new Map<string, Plant[]>();
@@ -83,11 +101,19 @@ export class Scenery {
     add('pine', pine(), 0.15, view * 0.8);
     add('bush', blob(0x55622c, 0.55, 3), 0.1);
     add('rock', blob(0xa39d92, 0.5, 9), 0.3);
-    this.settle();
+    this.settle(); this.look();
     this.group.add(this.birds.mesh);
     scene.add(this.group);
   }
   private sky: THREE.Mesh;
+  /** Switch the lights over to the chosen look. */
+  look() {
+    const v2 = GFX.on, size = level.shadowSize(), s = this.sun2.shadow;
+    this.sun.visible = this.fill.visible = !v2; this.sun2.visible = v2; this.sun2.castShadow = size > 0;
+    s.camera.far = level.shadowFar();
+    if (size && s.mapSize.x !== size) { s.mapSize.setScalar(size); s.map?.dispose(); s.map = null; }
+    if (!v2) { s.map?.dispose(); s.map = null; }
+  }
   private birds = new Birds();
 
   /** Re-seat everything on the ground (after an edit). */
@@ -121,11 +147,11 @@ export class Scenery {
     const f = this.sun.target.position.set(Math.round(focus.x / step) * step, focus.y, Math.round(focus.z / step) * step);
     this.sun.position.copy(f).addScaledVector(SUN, 80);
     this.sky.position.copy(camera);
-    for (const s of this.sets) s.mesh.visible = Math.hypot(s.x - camera.x, s.z - camera.z) < s.see + BLOCK * 0.7;
+    for (const s of this.sets) s.mesh.visible = !GFX.on && Math.hypot(s.x - camera.x, s.z - camera.z) < s.see + BLOCK * 0.7;
   }
   dispose() {
     this.scene.remove(this.group);
-    this.sun.shadow.dispose(); this.birds.dispose();
+    this.sun.shadow.dispose(); this.sun2.shadow.dispose(); this.birds.dispose();
     for (const { mesh } of this.sets) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); mesh.dispose(); }
   }
 }
@@ -161,7 +187,7 @@ function pine() {
   return merge(parts);
 }
 /** Blades fanning out of a patch, with optional flower heads on top. */
-export function tuft(blades: number, tall: number, wide: number, lean: number, spread: number, greens: number[], heads: number[] = []) {
+export function tuft(blades: number, tall: number, wide: number, lean: number, spread: number, greens: number[], heads: number[] = [], head = 0.05) {
   const r = mulberry(blades * 7), pos: number[] = [], col: number[] = [], c = new THREE.Color();
   const tri = (p: number[], hex: number, dark: number[]) => { pos.push(...p); for (const d of dark) { c.set(hex).multiplyScalar(d); col.push(c.r, c.g, c.b); } };
   for (let i = 0; i < blades; i++) {
@@ -171,7 +197,7 @@ export function tuft(blades: number, tall: number, wide: number, lean: number, s
     tri([x - sx * 0.6, 0, z - sz * 0.6, x + sx * 0.6, 0, z + sz * 0.6, mx + sx, my, mz + sz], hex, [0.55, 0.55, 0.95]);
     tri([x - sx * 0.6, 0, z - sz * 0.6, mx + sx, my, mz + sz, mx - sx, my, mz - sz], hex, [0.55, 0.95, 0.95]);
     tri([mx - sx, my, mz - sz, mx + sx, my, mz + sz, tx, ty, tz], hex, [0.95, 0.95, 1.15]);
-    if (heads.length) { const q = 0.05, f = heads[i % heads.length]; tri([tx - q, ty, tz - q, tx + q, ty, tz - q, tx, ty + 0.02, tz + q], f, [1, 1, 1]); tri([tx - q, ty + q, tz, tx + q, ty + q, tz, tx, ty - q, tz], f, [0.9, 0.9, 0.7]); }
+    if (heads.length) { const q = head, f = heads[i % heads.length]; tri([tx - q, ty, tz - q, tx + q, ty, tz - q, tx, ty + 0.02, tz + q], f, [1, 1, 1]); tri([tx - q, ty + q, tz, tx + q, ty + q, tz, tx, ty - q, tz], f, [0.9, 0.9, 0.7]); }
   }
   const g = new THREE.BufferGeometry(), up = new Float32Array(pos.length);
   for (let i = 1; i < up.length; i += 3) up[i] = 1; // lit like the ground it grows from

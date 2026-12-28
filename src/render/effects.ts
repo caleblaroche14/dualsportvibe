@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { twoLooks } from '../graphics/materials';
 import type { Motorcycle, Wheel } from '../physics/motorcycle';
 import type { World } from '../physics/world';
 
@@ -127,6 +128,7 @@ class Track {
       vertexShader: 'attribute float alpha; varying float a; void main(){ a = alpha; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader: 'varying float a; void main(){ gl_FragColor = vec4(.09,.055,.03, a); }',
     }));
+    twoLooks(this.mesh.material as THREE.ShaderMaterial, () => ({ fragmentShader: 'varying float a; void main(){ gl_FragColor = vec4(.022,.014,.009, a*1.15);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
   }

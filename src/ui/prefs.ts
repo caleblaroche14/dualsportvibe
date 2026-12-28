@@ -1,3 +1,5 @@
+import { from, GFX, type Dials } from '../graphics/settings';
+import { pickWeather, SKIES, WEATHER, type Choice } from '../graphics/weather';
 import { LENS } from '../render/cameras';
 import { HELP, NO_HELP, type Help } from '../physics/rider';
 
@@ -47,4 +49,32 @@ export function lensPanel(el: HTMLElement) {
   };
   input.oninput = () => { LENS.wider = +input.value; localStorage.setItem(FOV, input.value); show(); };
   show();
+}
+
+const DIALS: { key: keyof Dials | 'all'; label: string; note?: string }[] = [
+  { key: 'all', label: 'Overall quality', note: 'Moves every slider below together, from fastest to best looking. If the ride stutters, turn this down first.' },
+  { key: 'res', label: 'Sharpness', note: 'Costs the most on big, high resolution screens.' },
+  { key: 'shadows', label: 'Shadows', note: 'How sharp they are and how far out they reach.' },
+  { key: 'ao', label: 'Contact shading', note: 'Soft dark where things meet, under the bike and in the grass.' },
+  { key: 'glow', label: 'Glow', note: 'Bright light spilling over from the sun, chrome and water.' },
+  { key: 'ground', label: 'Ground detail' },
+  { key: 'water', label: 'Water', note: 'From simple ripples up to foam, depth and mirrored hills.' },
+  { key: 'plants', label: 'Trees and grass', note: 'How far detailed trees and grass go.' },
+];
+/** Sliders for Graphics V2. Returns a function that shows the current values again. */
+export function graphicsPanel(el: HTMLElement, changed: () => void) {
+  el.innerHTML = `<label for="gfx-weather">Weather</label><select id="gfx-weather" aria-describedby="gfx-weather-note"><option value="auto">Changes by itself</option>${Object.entries(SKIES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><output></output><p id="gfx-weather-note">Only changes how it looks and sounds. Wet ground grips the same as dry.</p>` + DIALS.map((d) => `<label for="gfx-${d.key}">${d.label}</label><input id="gfx-${d.key}" type="range" min="0" max="1" step="0.05"${d.note ? ` aria-describedby="gfx-${d.key}-note"` : ''}><output for="gfx-${d.key}"></output>${d.note ? `<p id="gfx-${d.key}-note">${d.note}</p>` : ''}`).join('');
+  const sky = el.querySelector('select')!; sky.value = WEATHER.choice; sky.onchange = () => pickWeather(sky.value as Choice);
+  let wait = 0;
+  const show = () => DIALS.forEach(({ key }) => {
+    const v = key === 'all' ? GFX.all : GFX.dials[key], text = v > 0 ? (v === 1 ? 'Max' : `${Math.round(v * 100)}%`) : key === 'ao' || key === 'glow' || key === 'shadows' ? 'Off' : 'Min', input = el.querySelector<HTMLInputElement>(`#gfx-${key}`)!;
+    input.value = `${v}`; input.setAttribute('aria-valuetext', text); el.querySelector(`output[for=gfx-${key}]`)!.textContent = text;
+  });
+  for (const { key } of DIALS) el.querySelector<HTMLInputElement>(`#gfx-${key}`)!.oninput = (e) => {
+    const v = +(e.target as HTMLInputElement).value;
+    if (key === 'all') { GFX.all = v; GFX.dials = from(v); } else GFX.dials[key] = v;
+    show(); clearTimeout(wait); wait = window.setTimeout(changed, 160); // once the slider settles
+  };
+  show();
+  return show;
 }

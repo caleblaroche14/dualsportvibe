@@ -32,6 +32,7 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/world/mountain.ts` | The mountain trail. `PEAK` sets its height and spread, `SIDES` how the trail zigzags down each side, `GRADE` how steep it may get, `SPRINGS` where streams start. Fords appear wherever a stream meets the trail. Change the number in `MOUNTAIN` in `src/editor/storage.ts` when you reshape it |
 | `src/world/trees.ts` | The tree kinds (`SPECIES`), grown in code, and `Forest`, which draws them. Add a kind to `SPECIES`, then plant it in `pick` in `mountain.ts` |
 | `src/world/grass.ts`, `birds.ts` | Undergrowth that follows the rider, and the flocks overhead |
+| `src/graphics/` | Graphics V2, next to V1's original look. J or the menu swaps them live. V2 only adds to materials while it's on (`enhance` and `twoLooks` in `materials.ts`), so V1's shaders stay as they were. `settings.ts` holds the sliders and what each level means, `weather.ts` how the weather changes (`WEATHER.now`, with `gSkies` and `gWet` in the shaders), `rain.ts` the drops, splashes and lightning, `glsl.ts` the sky, clouds and haze everything shares, `bake.ts` the ground textures (drawn on the graphics card at start), `post.ts` contact shading, glow and the last frame that water mirrors, `water.ts` V2's water, `world.ts` ties it together |
 | `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
 | `src/world/water.ts` | Moving water for streams and the lake |
 | `src/roads/` | Real places: OpenStreetMap roads, elevation tiles, and the builder that turns them into terrain |
@@ -74,7 +75,7 @@ The game opens by asking where to ride (or skip to a demo). Pick a place there o
    elevation tiles (OpenStreetMap itself has almost no heights).
 2. `build.ts` resamples the heights to a 1 m grid, then grades each road: smoothed, limited to a realistic
    slope for its class, matched at junctions, and carved into the hillside. Limits are in `MAX_GRADE`.
-3. `roadMesh.ts` drapes pavement and paint on top. Dirt and gravel are surfaces in the terrain.
+3. `roadMesh.ts` drapes pavement and paint on top. Dirt and gravel are surfaces in the terrain; `src/world/lanes.ts` tells V2 where the middle of a dirt road is, for its ruts.
 
 Width, surface and class come from OSM tags, with defaults in `CLASS` and `surfaceOf`. The ground is a
 heightfield, so tunnels are left out and a bridge over another road becomes a level crossing.

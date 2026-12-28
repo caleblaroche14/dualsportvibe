@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enhance } from '../graphics/materials';
 import type { BikeSpec, WheelSpec } from '../physics/specs';
 import type { Pose } from './pose';
 
@@ -271,7 +272,7 @@ function roadWheel(s: WheelSpec, rimColor: number, front: boolean) {
 }
 
 // ------------------------------------------------------------------ helpers
-export const std = (color: number, roughness: number, metalness: number) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+export const std = (color: number, roughness: number, metalness: number) => enhance(new THREE.MeshStandardMaterial({ color, roughness, metalness }), 'plain');
 export function tube(a: V, b: V, r: number, mat: THREE.Material, squash = 1) {
   const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A);
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 12), mat);

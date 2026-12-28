@@ -2,7 +2,7 @@ import { approach, clamp } from '../physics/math';
 import { Notches } from './notches';
 import { neutralInput, type RiderInput } from '../physics/rider';
 
-export type Action = 'shiftUp' | 'shiftDown' | 'remount' | 'restart' | 'camera' | 'editor' | 'bike' | 'menu' | 'mute' | 'tune' | 'units' | 'pickUp' | 'mode' | 'starter' | 'auto' | 'telemetry' | 'neutral' | 'map';
+export type Action = 'shiftUp' | 'shiftDown' | 'remount' | 'restart' | 'camera' | 'editor' | 'bike' | 'menu' | 'mute' | 'tune' | 'units' | 'pickUp' | 'mode' | 'starter' | 'auto' | 'telemetry' | 'neutral' | 'map' | 'look';
 
 /** Rebind here. Values are KeyboardEvent.code. */
 export const KEYS = {
@@ -13,7 +13,7 @@ export const KEYS = {
 };
 const ACTIONS: Record<string, Action> = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyR: 'remount', Backspace: 'restart', KeyV: 'camera', Tab: 'editor', KeyB: 'bike',
-  Escape: 'menu', KeyP: 'menu', KeyM: 'mute', KeyG: 'tune', KeyU: 'units', KeyX: 'starter', KeyT: 'auto', KeyL: 'telemetry', KeyN: 'neutral', KeyY: 'pickUp', KeyH: 'mode', KeyK: 'map',
+  Escape: 'menu', KeyP: 'menu', KeyM: 'mute', KeyG: 'tune', KeyU: 'units', KeyX: 'starter', KeyT: 'auto', KeyL: 'telemetry', KeyN: 'neutral', KeyY: 'pickUp', KeyH: 'mode', KeyK: 'map', KeyJ: 'look',
 };
 const PAD_ACTIONS: [number, Action][] = [[1, 'shiftUp'], [2, 'shiftDown'], [3, 'remount'], [8, 'restart'], [9, 'menu'], [11, 'camera']];
 

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { twoLooks } from '../graphics/materials';
+import { waterV2 } from '../graphics/water';
 import { DEPTH, LAKE, type Stream } from './mountain';
 
 /** Rippling, reflecting water. Shared by the mountain and real places. */
 export function waterMaterial(fog: THREE.Fog, sun: THREE.Vector3) {
-  return new THREE.ShaderMaterial({
+  return twoLooks(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { time: { value: 0 }, sun: { value: sun }, fogColor: { value: fog.color }, fogRange: { value: new THREE.Vector2(fog.near, fog.far) } },
       // flow = metres across, metres down the stream, steepness, 1 for a stream or 0 for the lake
@@ -30,7 +32,7 @@ export function waterMaterial(fog: THREE.Fog, sun: THREE.Vector3) {
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
-    });
+    }), waterV2);
 }
 
 /** Moving water: a ribbon down every stream, and the lake. */

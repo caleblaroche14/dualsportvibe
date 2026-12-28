@@ -1,12 +1,15 @@
 import { PHONE } from '../phone';
 import * as THREE from 'three';
+import { enhance } from '../graphics/materials';
+import { GFX, level } from '../graphics/settings';
 import type { Cover } from './mountain';
 import { tuft } from './scenery';
 import type { Terrain } from './terrain';
 
 /** Spacing of the clumps, and how many each way. */
-const GAP = 0.78, N = PHONE ? 68 : 112, REACH = (N / 2 - 3) * GAP;
-const mod = (v: number) => ((v % N) + N) % N;
+const GAP = 0.78;
+/** V2 draws full clumps this close, and lighter ones beyond, so it can reach further for the same work (m). */
+const CLOSE = 13;
 
 /** Undergrowth that follows the viewer: each spot in the world always grows the same thing, but only those nearby exist. */
 export class Grass {
@@ -14,13 +17,16 @@ export class Grass {
   private kinds: { mesh: THREE.InstancedMesh }[];
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
   private u = { time: { value: 0 }, eye: { value: new THREE.Vector3() } };
+  private N = GFX.on ? level.grass() : PHONE ? 68 : 112;
+  private mod(v: number) { return ((v % this.N) + this.N) % this.N; }
   // One slot per clump: which cell it holds, what grows there (-1 nothing) and where.
-  private cx = new Int32Array(N * N).fill(1e9); private cz = new Int32Array(N * N).fill(1e9);
-  private kind = new Int8Array(N * N); private at = new Float32Array(N * N * 5);
+  private cx = new Int32Array(this.N ** 2).fill(1e9); private cz = new Int32Array(this.N ** 2).fill(1e9);
+  private kind = new Int8Array(this.N ** 2); private at = new Float32Array(this.N ** 2 * 5);
   private ox = 1e9; private oz = 1e9;
   private c = { grass: 0, tall: 0, fern: 0, flower: 0, crop: 0 };
 
   constructor(private t: Terrain, private cover: Cover) {
+    const N = this.N, REACH = (N / 2 - 3) * GAP;
     this.mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.u);
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float time; uniform vec3 eye;')
@@ -38,6 +44,19 @@ export class Grass {
       tuft(9, 0.36, 0.03, 0.3, 0.42, [0x74883f, 0x6d8440], [0xe8c93a, 0xf2f0e6, 0x9a6fc4]),
       tuft(20, 0.95, 0.05, 0.4, 0.14, [0x6d9440, 0x86a54a, 0x9aa551]), // crops, standing in rows
     ];
+    if (GFX.on) shapes.splice(0, 5, // fine blades up close
+      tuft(120, 0.25, 0.011, 0.7, 0.78, [0x6f8440, 0x7c8c48, 0x5d7436, 0x8d9250]),
+      tuft(96, 0.56, 0.011, 0.5, 0.74, [0x8d9a4f, 0xb0a862, 0x74883f, 0x9c9456]),
+      tuft(34, 0.46, 0.034, 1.15, 0.14, [0x55833a, 0x6a9644, 0x4a7534]),
+      tuft(20, 0.34, 0.012, 0.3, 0.45, [0x74883f, 0x6d8440], [0xe8c93a, 0xf2f0e6, 0x9a6fc4], 0.02),
+      tuft(34, 0.95, 0.03, 0.4, 0.16, [0x6d9440, 0x86a54a, 0x9aa551]),
+      // and the same five with fewer, wider ones further out
+      tuft(16, 0.28, 0.045, 0.65, 0.76, [0x6f8440, 0x86954c, 0x5d7436]),
+      tuft(15, 0.58, 0.042, 0.5, 0.74, [0x8d9a4f, 0xb0a862, 0x74883f]),
+      tuft(7, 0.46, 0.15, 1.15, 0.12, [0x55833a, 0x6a9644, 0x4a7534]),
+      tuft(6, 0.36, 0.04, 0.3, 0.42, [0x74883f, 0x6d8440], [0xe8c93a, 0xf2f0e6, 0x9a6fc4], 0.034),
+      tuft(9, 0.95, 0.09, 0.4, 0.14, [0x6d9440, 0x86a54a, 0x9aa551]));
+    enhance(this.mat, 'grass'); this.mat.userData.key = N;
     this.kinds = shapes.map((g) => {
       const mesh = new THREE.InstancedMesh(g, this.mat, N * N);
       mesh.count = 0; mesh.frustumCulled = false; mesh.receiveShadow = true;
@@ -49,19 +68,22 @@ export class Grass {
   reset() { this.cx.fill(1e9); this.ox = 1e9; }
 
   update(eye: THREE.Vector3, dt: number) {
+    const { N } = this;
     this.u.time.value += dt; this.u.eye.value.copy(eye);
     const ox = Math.floor(eye.x / GAP), oz = Math.floor(eye.z / GAP);
     if (Math.abs(ox - this.ox) + Math.abs(oz - this.oz) < 3) return;
     this.ox = ox; this.oz = oz;
     for (let j = oz - N / 2; j < oz + N / 2; j++) for (let i = ox - N / 2; i < ox + N / 2; i++) {
-      const k = mod(j) * N + mod(i);
+      const k = this.mod(j) * N + this.mod(i);
       if (this.cx[k] !== i || this.cz[k] !== j) { this.cx[k] = i; this.cz[k] = j; this.grow(k, i, j); }
     }
-    const count = [0, 0, 0, 0, 0], out = this.kinds.map((q) => q.mesh.instanceMatrix.array as Float32Array), a = this.at;
+    const count = this.kinds.map(() => 0), far = this.kinds.length > 5, out = this.kinds.map((q) => q.mesh.instanceMatrix.array as Float32Array), a = this.at;
     for (let k = 0; k < N * N; k++) {
-      const q = this.kind[k];
+      let q = this.kind[k];
       if (q < 0) continue;
-      const m = out[q], o = count[q]++ * 16, p = k * 5, s = a[p + 3], c = Math.cos(a[p + 4]) * s, d = Math.sin(a[p + 4]) * s;
+      const p = k * 5;
+      if (far && Math.hypot(a[p] - eye.x, a[p + 2] - eye.z) > CLOSE) q += 5;
+      const m = out[q], o = count[q]++ * 16, s = a[p + 3], c = Math.cos(a[p + 4]) * s, d = Math.sin(a[p + 4]) * s;
       m[o] = c; m[o + 1] = 0; m[o + 2] = -d; m[o + 3] = 0; m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0; m[o + 8] = d; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
       m[o + 12] = a[p]; m[o + 13] = a[p + 1]; m[o + 14] = a[p + 2]; m[o + 15] = 1;
     }
@@ -83,5 +105,7 @@ export class Grass {
     if (q < 0) return;
     this.kind[k] = q; this.at[p] = x; this.at[p + 1] = y - 0.03; this.at[p + 2] = z; this.at[p + 3] = 0.7 + rnd() * 0.75; this.at[p + 4] = rnd() * 6.283;
   }
+  /** The same planting, grown afresh for the look that's on. */
+  again() { const g = new Grass(this.t, this.cover), to = this.group.parent; this.dispose(); to?.add(g.group); return g; }
   dispose() { for (const { mesh } of this.kinds) { mesh.geometry.dispose(); mesh.dispose(); } this.mat.dispose(); this.group.removeFromParent(); }
 }

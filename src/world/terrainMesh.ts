@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enhance, GRAIN } from '../graphics/materials';
 import { SURFACES } from '../physics/world';
 import { clamp } from '../physics/math';
 import type { Rect, Terrain } from './terrain';
@@ -7,6 +8,8 @@ const CHUNK = 64; // cells per chunk side
 const LODS = [1, 2, 4];
 const FAR = 8; // cells per quad beyond the detailed ring
 
+/** Which ground picture each surface uses in Graphics V2: grass, dirt, sand, gravel. */
+const LAYER = [0, 1, 2, 3, 3, 2, 3];
 const TONE: [number, number, number] = [0, 0, 0];
 /** Far ground is drawn in blocks of GROUP x GROUP chunks, with BLOCK_STEP cells per quad. */
 const GROUP = 4, BLOCK_STEP = 16;
@@ -36,7 +39,7 @@ export class TerrainMesh {
     const per = paged ? 0 : Math.floor(t.cells / CHUNK);
     this.ring = flat ? 0 : 260 * Math.max(1, t.cell); // flat ground has no detail to add
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
-    this.material.onBeforeCompile = detailShader;
+    this.material.onBeforeCompile = detailShader; enhance(this.material, 'ground');
     const half = (CHUNK * t.cell) / 2;
     for (let cz = 0; cz < per; cz++) for (let cx = 0; cx < per; cx++) {
       const mesh = new THREE.Mesh(undefined, this.material);
@@ -106,14 +109,15 @@ export class TerrainMesh {
   private build(c: { cx: number; cz: number }, step: number, reuse?: THREE.BufferGeometry, cells = CHUNK): THREE.BufferGeometry {
     const { t } = this, i0 = c.cx * CHUNK - this.gx, j0 = c.cz * CHUNK - this.gz;
     if (!reuse) return this.wrapUp(groundPatch(t, i0, j0, step, cells), step);
-    groundPatch(t, i0, j0, step, cells, reuse.attributes.position.array as Float32Array, reuse.attributes.normal.array as Float32Array, reuse.attributes.color.array as Float32Array);
-    for (const name of ['position', 'normal', 'color']) reuse.attributes[name].needsUpdate = true;
+    groundPatch(t, i0, j0, step, cells, reuse.attributes.position.array as Float32Array, reuse.attributes.normal.array as Float32Array, reuse.attributes.color.array as Float32Array, reuse.attributes.kind.array as Uint8Array);
+    for (const name of ['position', 'normal', 'color', 'kind']) reuse.attributes[name].needsUpdate = true;
     reuse.computeBoundingSphere();
     return reuse;
   }
   private wrapUp(p: Patch, step: number) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(p.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(p.col, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(p.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(p.col, 3)); g.setAttribute('kind', new THREE.BufferAttribute(p.kind, 4, true));
+    if (p.lane) g.setAttribute('lane', new THREE.BufferAttribute(p.lane, 4));
     g.setIndex(step > FAR ? this.blockIndex : step > 1 ? this.farIndex : this.indices[0]);
     g.computeBoundingSphere();
     return g;
@@ -148,7 +152,7 @@ export class TerrainMesh {
 
 const PAGE_CHUNKS = 16;
 /** Vertices of one piece of ground, ready to draw. */
-export interface Patch { pos: Float32Array; nor: Float32Array; col: Float32Array }
+export interface Patch { pos: Float32Array; nor: Float32Array; col: Float32Array; /** Share of grass, dirt, sand and gravel at each point, for Graphics V2. */ kind: Uint8Array; /** Up close only: metres (x 256) from the middle of the dirt road here, its half width, and 1 if it's dirt rather than gravel. */ lane?: Int16Array }
 /** All the far views of a 1024 m page: 16 x 16 chunks, then 4 x 4 blocks. `edge` is where the page starts in `t`. */
 export function pagePatches(t: Terrain, edge: number): Patch[] {
   const out: Patch[] = [];
@@ -158,9 +162,10 @@ export function pagePatches(t: Terrain, edge: number): Patch[] {
 }
 
 /** One square of ground from vertex i0, j0: a grid plus a skirt all round to hide cracks. */
-export function groundPatch(t: Terrain, i0: number, j0: number, step: number, cells: number, pos?: Float32Array, nor?: Float32Array, col?: Float32Array): Patch {
+export function groundPatch(t: Terrain, i0: number, j0: number, step: number, cells: number, pos?: Float32Array, nor?: Float32Array, col?: Float32Array, kinds?: Uint8Array): Patch {
   const Q = cells / step, skirt = step > FAR ? 22 : step > 1 ? 7 : 1.2, count = ((Q + 1) ** 2 + 4 * (Q + 1)) * 3, far = step > 1;
-  pos ??= new Float32Array(count); nor ??= new Float32Array(count); col ??= new Float32Array(count);
+  pos ??= new Float32Array(count); nor ??= new Float32Array(count); col ??= new Float32Array(count); kinds ??= new Uint8Array((count / 3) * 4); kinds.fill(0);
+  const lane = step === 1 && t.lane ? new Int16Array((count / 3) * 4) : undefined, road = [0, 0, 0];
   const n = t.n, h = t.heights, at = (i: number, j: number) => t.index(clamp(i, 0, n - 1), clamp(j, 0, n - 1)), H = (i: number, j: number) => h[at(i, j)];
   let k = 0;
   const put = (a: number, b: number, drop: number) => {
@@ -173,7 +178,8 @@ export function groundPatch(t: Terrain, i0: number, j0: number, step: number, ce
     // Blend surface colour with neighbours so painted edges feather.
     let r = 0, gg = 0, bb = 0;
     for (let q = 0; q < 5; q++) {
-      const s = SURFACES[t.surfaces[at(i + (q === 1 ? 1 : q === 2 ? -1 : 0), j + (q === 3 ? 1 : q === 4 ? -1 : 0))]].color;
+      const id = t.surfaces[at(i + (q === 1 ? 1 : q === 2 ? -1 : 0), j + (q === 3 ? 1 : q === 4 ? -1 : 0))], s = SURFACES[id].color;
+      kinds![k * 4 + LAYER[id]] += 51;
       r += s[0]; gg += s[1]; bb += s[2];
     }
     // Bare earth shows through on steep faces.
@@ -187,6 +193,7 @@ export function groundPatch(t: Terrain, i0: number, j0: number, step: number, ce
       t.tone(pos[o], pos[o + 2], y, dy * l, TONE, far, kind);
       col[o] = TONE[0]; col[o + 1] = TONE[1]; col[o + 2] = TONE[2];
     }
+    if (lane && t.lane!(pos[o], pos[o + 2], road)) { lane[k * 4] = road[0] * 256; lane[k * 4 + 1] = road[1] * 256; lane[k * 4 + 2] = road[2] === 3 ? 0 : 1; }
     k++;
   };
   for (let j = 0; j <= Q; j++) for (let i = 0; i <= Q; i++) put(i, j, 0);
@@ -194,7 +201,7 @@ export function groundPatch(t: Terrain, i0: number, j0: number, step: number, ce
   for (let i = 0; i <= Q; i++) put(i, Q, skirt);
   for (let j = 0; j <= Q; j++) put(0, j, skirt);
   for (let j = 0; j <= Q; j++) put(Q, j, skirt);
-  return { pos, nor, col };
+  return { pos, nor, col, kind: kinds, lane };
 }
 
 /** Shared index buffer for `quads` per side, using every `step`th vertex of an S-wide grid, with skirts to hide cracks. */
@@ -219,6 +226,15 @@ function buildIndex(quads: number, step: number, S: number) {
   return new THREE.BufferAttribute(new Uint16Array(idx), 1);
 }
 
+GRAIN.code = `{
+        float dist = length(vViewPosition);
+        float fine = 1. - smoothstep(12., 45., dist);
+        float mid = 1. - smoothstep(60., 170., dist);
+        float n = (vn(vWp.xz*14.)-.5)*.42*fine + (vn(vWp.xz*4.1)-.5)*.34*mid + (vn(vWp.xz*.6)-.5)*.34 + (vn(vWp.xz*.09)-.5)*.3;
+        diffuseColor.rgb *= 1. + n;
+        float pebble = smoothstep(.84, .95, vn(vWp.xz*19.)*.7+vn(vWp.xz*43.)*.3) * fine;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*1.55, pebble*.6);
+      }`;
 /** Procedural grain at several scales, so ground reads as ground without textures. */
 export function detailShader(s: { vertexShader: string; fragmentShader: string }) {
   s.vertexShader = s.vertexShader
@@ -231,13 +247,5 @@ export function detailShader(s: { vertexShader: string; fragmentShader: string }
       float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
         return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`)
     .replace('#include <color_fragment>', `#include <color_fragment>
-      {
-        float dist = length(vViewPosition);
-        float fine = 1. - smoothstep(12., 45., dist);
-        float mid = 1. - smoothstep(60., 170., dist);
-        float n = (vn(vWp.xz*14.)-.5)*.42*fine + (vn(vWp.xz*4.1)-.5)*.34*mid + (vn(vWp.xz*.6)-.5)*.34 + (vn(vWp.xz*.09)-.5)*.3;
-        diffuseColor.rgb *= 1. + n;
-        float pebble = smoothstep(.84, .95, vn(vWp.xz*19.)*.7+vn(vWp.xz*43.)*.3) * fine;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*1.55, pebble*.6);
-      }`);
+${GRAIN.code}`);
 }
