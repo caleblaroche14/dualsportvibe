@@ -22,6 +22,8 @@ export class Input {
   readonly rider: RiderInput = neutralInput();
   standing = false;
   usingPad = false;
+  /** What a phone's on-screen controls are asking for. Stays at zero without them. */
+  readonly touch = { throttle: 0, brake: 0, rear: 0, steer: 0, leanX: 0, leanY: 0, crouch: false };
   private down = new Set<string>();
   private lean = new Notches();
   private padPrev: boolean[] = [];
@@ -66,6 +68,10 @@ export class Input {
     let steer = on('right') - on('left'), lx = this.lean.value, ly = on('leanFwd') - on('leanBack');
     let crouch = !!on('crouch'), analog = false;
 
+    const t = this.touch;
+    throttle = Math.max(throttle, t.throttle); front = Math.max(front, t.brake); rear = Math.max(rear, t.rear);
+    steer = clamp(steer + t.steer, -1, 1); lx = clamp(lx + t.leanX, -1, 1); ly = clamp(ly + t.leanY, -1, 1); crouch ||= t.crouch;
+
     const pad = navigator.getGamepads?.().find((p) => p && p.mapping === 'standard');
     if (pad) {
       const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88);
@@ -93,5 +99,5 @@ export class Input {
     r.crouch = crouch;
     r.standing = this.standing;
   }
-  release() { this.down.clear(); this.lean.reset(); Object.assign(this.rider, neutralInput()); }
+  release() { this.down.clear(); Object.assign(this.touch, { throttle: 0, brake: 0, rear: 0, steer: 0, leanX: 0, leanY: 0, crouch: false }); this.lean.reset(); Object.assign(this.rider, neutralInput()); }
 }

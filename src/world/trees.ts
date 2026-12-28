@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import * as THREE from 'three';
 import type { Obstacle } from '../physics/world';
 import { mulberry } from './demoTrack';
@@ -234,7 +235,7 @@ export class TreeSet {
   }
 }
 
-const NEAR = 165, BLOCK = 256, SHADE = 48;
+const NEAR = PHONE ? 75 : 165, BLOCK = 256, SHADE = 48;
 interface Stand { set: TreeSet; heights: Float32Array; far: { mesh: THREE.InstancedMesh; x: number; z: number; list: number[] }[] }
 /** Draws TreeSets: full trees around the viewer, simple shapes all the way out. */
 export class Forest {
@@ -251,6 +252,7 @@ export class Forest {
 
   /** `thin`: share of the trees still drawn beyond 1.5 km, thinning out `from` this far. */
   constructor(set: TreeSet | undefined, private ground: { heightAt(x: number, z: number): number }, private see: number, private thin = 0.55, private from = 700) {
+    if (PHONE) { this.thin = Math.min(thin, 0.16); this.from = 200; }
     SPECIES.forEach((sp, k) => {
       this.first[k] = this.near.length;
       for (let v = 0; v < sp.variants; v++) {
@@ -291,6 +293,7 @@ export class Forest {
       yield;
       if (this.stands.get(key) !== st) return; // dropped meanwhile
       for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } // shuffled, so thinning is even
+      if (PHONE) list.length = Math.ceil(list.length * 0.6);
       const [bx, bz, r] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(r ? this.round : this.pointed, this.farMat, list.length);
       list.forEach((i, a) => mesh.setColorAt(a, this.tint(set, i, this.c.set(SPECIES[d[i * 5 + 4]].far.color))));
       const block = { mesh, list, x: (bx + 0.5) * BLOCK, z: (bz + 0.5) * BLOCK };

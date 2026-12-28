@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import { MODES, type Mode } from './modes';
 import type { Motorcycle } from '../physics/motorcycle';
 import type { RiderInput } from '../physics/rider';
@@ -66,11 +67,11 @@ export class Hud {
   private explainStuck(b: Motorcycle, i: RiderInput) {
     const now = performance.now();
     if (i.throttle < 0.3 || b.speed > 3 || b.crashed) this.stuckSince = now;
-    const why = !b.drive.running ? 'Engine stalled. Hold Shift, press X to start, then ease off Shift'
-      : b.drive.gear === 0 ? 'In neutral. Press E for 1st'
+    const why = !b.drive.running ? PHONE ? 'Engine stalled. Tap here to start it' : 'Engine stalled. Hold Shift, press X to start, then ease off Shift'
+      : b.drive.gear === 0 ? PHONE ? 'In neutral. Tap Gear +' : 'In neutral. Press E for 1st'
       : i.clutch > 0.5 ? 'Clutch is pulled in. Let go of Shift'
       : i.rearBrake > 0.3 || i.frontBrake > 0.3 ? 'Brake is on'
-      : b.drive.gear > 1 ? 'Gear is too high to pull away. Press Q' : '';
+      : b.drive.gear > 1 ? PHONE ? 'Gear is too high to pull away. Tap Gear −' : 'Gear is too high to pull away. Press Q' : '';
     this.hint.hidden = !why || now - this.stuckSince < 700;
     if (this.hint.textContent !== why) this.hint.textContent = why;
   }

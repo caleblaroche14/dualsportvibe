@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import * as THREE from 'three';
 import { Birds } from './birds';
 import type { Terrain } from './terrain';
@@ -20,7 +21,7 @@ export class Scenery {
 
     const s = this.sun;
     s.castShadow = true;
-    s.shadow.mapSize.set(2048, 2048);
+    s.shadow.mapSize.setScalar(PHONE ? 1024 : 2048);
     const c = s.shadow.camera;
     c.left = c.bottom = -26; c.right = c.top = 26; c.near = 1; c.far = 160;
     s.shadow.bias = -0.0004;

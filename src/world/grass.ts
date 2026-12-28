@@ -1,10 +1,11 @@
+import { PHONE } from '../phone';
 import * as THREE from 'three';
 import type { Cover } from './mountain';
 import { tuft } from './scenery';
 import type { Terrain } from './terrain';
 
 /** Spacing of the clumps, and how many each way. */
-const GAP = 0.78, N = 112, REACH = (N / 2 - 3) * GAP;
+const GAP = 0.78, N = PHONE ? 68 : 112, REACH = (N / 2 - 3) * GAP;
 const mod = (v: number) => ((v % N) + N) % N;
 
 /** Undergrowth that follows the viewer: each spot in the world always grows the same thing, but only those nearby exist. */

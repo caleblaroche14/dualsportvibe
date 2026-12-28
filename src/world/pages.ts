@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import * as THREE from 'three';
 import type { Obstacle } from '../physics/world';
 import type { Mass } from '../roads/buildings';
@@ -14,7 +15,8 @@ import { Forest, SPECIES, TreeSet } from './trees';
 import { waterMaterial } from './water';
 
 /** Pages each way in the window round the bike. A power of two. */
-const SPAN = 4, WINDOW = SPAN * PAGE, CHUNK = 64;
+/** Pages loaded each way. Phones hold a quarter as many, to fit their memory. */
+const SPAN = PHONE ? 2 : 4, WINDOW = SPAN * PAGE, CHUNK = 64;
 /** Milliseconds a frame for putting new scenery in place. */
 const BUDGET = 3;
 /** The player's changes to one 64 m square. */

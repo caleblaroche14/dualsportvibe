@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import { BIKES } from '../physics/specs';
 import { findPlace } from '../roads/osm';
 import { MapPicker } from './mapPicker';
@@ -30,7 +31,11 @@ const CONTROLS: [string, string][] = [
   ['Auto shift', 'T'], ['Tuning panel', 'G'], ['Telemetry', 'L'], ['Mute', 'M'], ['mph, km/h', 'U'],
 ];
 
-const keyList = (list: [string, string][]) => `<div class="keys">${list.map(([a, k]) => `<div><span>${a}</span><span>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
+const TOUCH_CONTROLS: [string, string][] = [
+  ['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Lock the rear brake', 'Skid'], ['Crouch, let go to hop', 'Hop'],
+  ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'],
+];
+const keyList = (list: [string, string][]) => PHONE ? `<div class="keys">${TOUCH_CONTROLS.map(([a, k]) => `<div><span>${a}</span><span>${k}</span></div>`).join('')}</div>` : `<div class="keys">${list.map(([a, k]) => `<div><span>${a}</span><span>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
 
 export class Menu {
   private el = document.getElementById('menu')!;
@@ -60,10 +65,10 @@ export class Menu {
       <h2>Camera</h2><div id="lens" class="sliders"></div>
       <div id="v1-help"><h2>Steering</h2><p class="note">The keys turn the handlebars, and you do the countersteering. At speed, push <b>left</b> to drop the bike <b>right</b>, then push <b>right</b> to catch it and stand it back up. Your feet help below about 9 mph. With balance help off, nothing else holds the bike up but you, so keep making small taps.</p><div id="prefs" class="sliders"></div>
       <h2>Controls</h2>${keyList(CONTROLS)}</div>
-      <div id="v3-help" hidden><h2>Steering</h2><p class="note">Hold a side and the bike leans into the turn. The rider keeps it up while the tyres grip. Lock the rear, or stay on full gas while leaned over, and it will slide, then throw you off. Lean your body into a turn to go tighter, right up to the edge of grip. Hold F for half gas.</p><div id="prefs3" class="sliders"></div>
+      <div id="v3-help" hidden><h2>Steering</h2><p class="note">Hold a side and the bike leans into the turn. The rider keeps it up while the tyres grip. Lock the rear, or stay on full gas while leaned over, and it will slide, then throw you off. Lean your body into a turn to go tighter, right up to the edge of grip. ${PHONE ? 'Keep your thumb low on Gas for less of it.' : 'Hold F for half gas.'}</p><div id="prefs3" class="sliders"></div>
       <h2>Controls</h2>${keyList(MIX_CONTROLS)}</div>
       <div id="v2-help" hidden><h2>Controls</h2>${keyList(EASY_CONTROLS)}</div>
-      <h2>Gamepad</h2><div>Triggers for throttle and front brake, A rear brake, left stick steers, right stick moves your weight, B and X shift, LB clutch, RB crouch, Y puts you back on the road.</div>
+      <h2>Gamepad</h2><div class="pad">Triggers for throttle and front brake, A rear brake, left stick steers, right stick moves your weight, B and X shift, LB clutch, RB crouch, Y puts you back on the road.</div>${PHONE ? `<p class="credits">${document.getElementById('credit')!.textContent}</p>` : ''}
     </div>`;
     this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => (b.onclick = () => cb.bike(+b.dataset.bike!)));
     this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => (b.onclick = () => cb.mode(b.dataset.mode as Mode)));
@@ -113,7 +118,7 @@ export class Menu {
     this.el.classList.add('asking'); $('#places').hidden = false; $('#build').textContent = 'Ride here';
     $('#again').hidden = !last;
     if (last) $('#again').textContent = `Back to ${last.name}`;
-    this.map.fit(); $('#find-q').focus({ preventScroll: true });
+    this.map.fit(); if (!PHONE) $('#find-q').focus({ preventScroll: true }); // it would pop the keyboard up
   }
   show(on: boolean) {
     if (this.asking) {

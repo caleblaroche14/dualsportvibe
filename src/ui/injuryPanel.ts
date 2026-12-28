@@ -1,3 +1,4 @@
+import { PHONE } from '../phone';
 import type { Ragdoll } from '../physics/ragdoll';
 import { LEVELS, partName, type Region } from '../physics/injuries';
 
@@ -26,7 +27,7 @@ export class InjuryPanel {
   constructor() {
     this.el.innerHTML = `<strong></strong><p class="verdict"></p>
       <div class="hurt"><svg viewBox="22 0 116 278" role="img" aria-label="Injury diagram, seen from behind">${FIGURE.map(([r, s]) => `<g data-r="${r}">${s}</g>`).join('')}</svg><ul></ul></div>
-      <p class="facts"></p><p>Press <kbd>R</kbd> to get back on the road</p>`;
+      <p class="facts"></p><p>${PHONE ? 'Tap Back to road to get up' : 'Press <kbd>R</kbd> to get back on the road'}</p>`;
   }
 
   update(reason: string, doll: Ragdoll | undefined, metric: boolean) {

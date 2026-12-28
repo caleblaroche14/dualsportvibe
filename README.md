@@ -26,6 +26,7 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/editor/` | Sculpting tools, 2D heightmap, image import/export, saving |
 | `src/v2/` | V2 Easy riding: `bike.ts` (`EasyBike`, same engine, tyres and suspension, but the bike holds the lean you ask for; tune it in `FEEL`) and `input.ts`. V1 Raw is `src/physics/motorcycle.ts` + `rider.ts`. H or the menu swaps them |
 | `src/v3/bike.ts` | V3 Mix: V1's whole bike (`BlendBike extends Motorcycle`) with a rider who steers like V2. Their hold on the lean is limited and fades as a tyre slides, so lowsides, highsides and loop-outs come from the raw physics. Tune it in `BLEND` |
+| `src/phone.ts`, `src/input/touch.ts` | Phones only (`PHONE`): on-screen controls feeding the same inputs as the keys, a phone layout (`.phone` in `style.css`) and lighter drawing. Everything else is untouched elsewhere |
 | `src/ui/miniMap.ts`, `bigMap.ts` | The round, heading-up mini map, always on screen. A click or K opens the fullscreen one, which pauses the ride: drag, scroll to zoom, north up |
 | `src/world/endlessRoad.ts` | Flat road that never ends; scenery repeats every `REPEAT` metres and hops along with the bike |
 | `src/world/mountain.ts` | The mountain trail. `PEAK` sets its height and spread, `SIDES` how the trail zigzags down each side, `GRADE` how steep it may get, `SPRINGS` where streams start. Fords appear wherever a stream meets the trail. Change the number in `MOUNTAIN` in `src/editor/storage.ts` when you reshape it |

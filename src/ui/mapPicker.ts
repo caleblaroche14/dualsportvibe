@@ -10,11 +10,11 @@ export class MapPicker {
 
   constructor(private c: HTMLCanvasElement, private moved: () => void) {
     this.g = c.getContext('2d')!;
-    let drag = false;
-    c.addEventListener('pointerdown', (e) => { drag = true; c.setPointerCapture(e.pointerId); });
+    let drag = false, at = [0, 0];
+    c.addEventListener('pointerdown', (e) => { drag = true; at = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); });
     c.addEventListener('pointerup', () => (drag = false));
     c.addEventListener('pointercancel', () => (drag = false));
-    c.addEventListener('pointermove', (e) => { if (drag) this.pan(-e.movementX, -e.movementY); });
+    c.addEventListener('pointermove', (e) => { if (!drag) return; this.pan(at[0] - e.clientX, at[1] - e.clientY); at = [e.clientX, e.clientY]; });
     c.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel += e.deltaY; if (Math.abs(this.wheel) > 60) { this.zoomBy(this.wheel < 0 ? 1 : -1); this.wheel = 0; } }, { passive: false });
     c.addEventListener('keydown', (e) => {
       const step = { ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, -40], ArrowDown: [0, 40] }[e.key];

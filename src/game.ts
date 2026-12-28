@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { PHONE } from './phone';
+import { touchControls } from './input/touch';
 import { BigMap } from './ui/bigMap';
 import { MiniMap, type MapWorld } from './ui/miniMap';
 import { MODES, nextMode, savedMode, type Mode } from './ui/modes';
@@ -100,7 +102,7 @@ export class Game {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, PHONE ? 1.4 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -124,13 +126,17 @@ export class Game {
       edited: () => { this.scenery?.settle(); this.forest?.settle(); this.grass?.reset(); this.roads?.build(); this.map.use(); this.bigMap.use(); this.place?.settle(this.camera.position.x, this.camera.position.z); this.effects.clearTracks(); },
       toast: (s) => this.hud.toast(s),
     });
+    let at = [0, 0], finger = -1;
     const drag = (e: PointerEvent) => {
       if (!this.rig.dragging) return;
-      this.rig.yaw -= e.movementX * 0.005;
-      this.rig.pitch = Math.max(-0.4, Math.min(1.3, this.rig.pitch + e.movementY * 0.004));
+      const dx = PHONE ? e.clientX - at[0] : e.movementX, dy = PHONE ? e.clientY - at[1] : e.movementY; // phones don't all report movement
+      if (PHONE && e.pointerId !== finger) return;
+      at = [e.clientX, e.clientY];
+      this.rig.yaw -= dx * 0.005;
+      this.rig.pitch = Math.max(-0.4, Math.min(1.3, this.rig.pitch + dy * 0.004));
     };
-    canvas.addEventListener('pointerdown', () => { if (!this.editor.active) this.rig.dragging = true; });
-    addEventListener('pointerup', () => (this.rig.dragging = false));
+    canvas.addEventListener('pointerdown', (e) => { if (this.editor.active || (PHONE && this.rig.dragging)) return; this.rig.dragging = true; at = [e.clientX, e.clientY]; finger = e.pointerId; });
+    for (const n of ['pointerup', 'pointercancel'] as const) addEventListener(n, (e) => { if (!PHONE || e.pointerId === finger) this.rig.dragging = false; });
     addEventListener('pointermove', drag);
     addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.audio.update(this.bike, true); });
@@ -145,6 +151,7 @@ export class Game {
     this.menu.markMode(this.mode);
     const press = (id: string, a: Action) => { const el = document.getElementById(id)!; el.onclick = () => { el.blur(); this.action(a); }; }; // blur, so Space stays a brake
     press('hud-road', 'remount'); press('hud-swap', 'mode'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
+    if (PHONE) touchControls(this.input, (a) => this.action(a));
     this.resize();
     this.showMenu(true); this.menu.ask(this.lastPlace?.req);
     this.renderer.setAnimationLoop((t) => this.frame(t));
