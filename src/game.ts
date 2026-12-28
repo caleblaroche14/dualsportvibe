@@ -22,7 +22,7 @@ import { Frame } from './roads/geo';
 import type { PlaceRequest } from './roads/place';
 import { RoadMesh } from './roads/roadMesh';
 import { Hud } from './ui/hud';
-import { Menu } from './ui/menu';
+import { Menu, type Demo } from './ui/menu';
 import { buildTuning } from './ui/tuning';
 import { buildDemo, scatter, type Plant } from './world/demoTrack';
 import { buildEndless, REPEAT, ROAD_NAME } from './world/endlessRoad';
@@ -87,6 +87,8 @@ export class Game {
   private input = new Input((a) => this.action(a));
   private hud = new Hud();
   private audio = new BikeAudio();
+  /** The real place ridden last time, offered again at the start. */
+  private lastPlace?: Awaited<ReturnType<typeof loadSavedPlace>>;
   private menu: Menu;
   private editor: Editor;
   private tuning?: ReturnType<typeof buildTuning>;
@@ -110,7 +112,9 @@ export class Game {
       demo: () => { if (this.place || this.endless || this.mountain) void this.useDemo(); },
       mountain: () => { if (!this.mountain) void this.climb(); },
       endless: () => { if (!this.endless) this.useEndless(); },
-      place: (p) => void this.travel(p),
+      place: (p) => void this.rideAt(p),
+      again: () => { if (this.lastPlace) void this.rideAt(this.lastPlace.req, this.lastPlace.edits); },
+      start: (k) => void this.startDemo(k),
       mode: (m) => this.setMode(m),
     });
     this.editor = new Editor(this.terrain, this.camera, canvas, this.input, {
@@ -135,16 +139,15 @@ export class Game {
   async init() {
     this.scene.add(this.effects.group);
     this.editor.addTo(this.scene);
-    const last = localStorage.getItem('world'), saved = last === 'place' ? await loadSavedPlace() : undefined;
-    if (last === 'endless') this.useEndless(); else if (last === 'mountain') await this.useMountain(); else if (await this.useDemo() && last !== 'place') this.hud.toast('Loaded your saved terrain');
+    this.lastPlace = await loadSavedPlace();
+    await this.useDemo(); // something to look at behind the question
     this.setBike(0);
     this.menu.markMode(this.mode);
     const press = (id: string, a: Action) => { const el = document.getElementById(id)!; el.onclick = () => { el.blur(); this.action(a); }; }; // blur, so Space stays a brake
     press('hud-road', 'remount'); press('hud-swap', 'mode'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
     this.resize();
-    this.showMenu(true);
+    this.showMenu(true); this.menu.ask(this.lastPlace?.req);
     this.renderer.setAnimationLoop((t) => this.frame(t));
-    if (saved) { localStorage.setItem('world', 'place'); void this.travel(saved.req, saved.edits); } // still where you left off, even if it doesn't load this time
   }
 
   // ------------------------------------------------------------------ worlds
@@ -264,10 +267,22 @@ export class Game {
   private arrive() {
     this.chart();
     const kind = this.place ? 'place' : this.endless ? 'endless' : this.mountain ? 'mountain' : 'demo';
-    localStorage.setItem('world', kind);
     this.menu.markWorld(kind, this.place?.req.name);
     document.getElementById('credit')!.hidden = !this.place;
     if (this.bike) { this.restart(); this.hud.setWhere(''); }
+  }
+
+  /** Load a real place from the menu. Picked on the start screen, the ride begins as soon as it's ready. */
+  private async rideAt(req: PlaceRequest, edits: Edit[] = []) {
+    const asked = this.menu.asking;
+    if (asked) void this.audio.start(this.bike.spec); // sound has to begin with a click
+    if (await this.travel(req, edits) && asked) this.showMenu(false);
+  }
+  /** Skip the question: straight onto a demo. */
+  private async startDemo(k: Demo) {
+    void this.audio.start(this.bike.spec);
+    this.showMenu(false);
+    if (k === 'mountain') await this.climb(); else if (k === 'endless') this.useEndless();
   }
 
   /** Fetch a real place, then go there. Leaves the current world alone if anything fails. */

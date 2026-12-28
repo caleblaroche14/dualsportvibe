@@ -8,6 +8,7 @@ import { lensPanel, loadPrefs, prefsPanel } from './prefs';
 const PLACES: [string, number, number][] = [
   ['Stelvio Pass, Italy', 46.5287, 10.4531], ['Tail of the Dragon, USA', 35.4785, -83.9335], ['Transfăgărășan, Romania', 45.5985, 24.6165], ['Moab, Utah', 38.5738, -109.5462],
 ];
+export type Demo = 'demo' | 'mountain' | 'endless';
 export interface Pick { lat: number; lon: number; size: number; name: string }
 
 const EASY_CONTROLS: [string, string][] = [
@@ -34,13 +35,17 @@ const keyList = (list: [string, string][]) => `<div class="keys">${list.map(([a,
 export class Menu {
   private el = document.getElementById('menu')!;
   private sync = () => {};
+  private map!: MapPicker;
+  /** The question shown when the game loads, in place of the full menu. */
+  get asking() { return this.el.classList.contains('asking'); }
   get open() { return !this.el.hidden; }
 
-  constructor(cb: { bike: (i: number) => void; go: () => void; demo: () => void; endless: () => void; mountain: () => void; place: (p: Pick) => void; mode: (m: Mode) => void }) {
+  constructor(cb: { bike: (i: number) => void; go: () => void; demo: () => void; endless: () => void; mountain: () => void; place: (p: Pick) => void; again: () => void; start: (kind: Demo) => void; mode: (m: Mode) => void }) {
     loadPrefs();
     this.el.innerHTML = `<div class="inner"><h1>Dual Sport</h1>
+      <div class="ask"><p class="question">Where do you want to ride?</p><button type="button" id="again" class="primary" hidden></button><div class="skip"><span>Skip to a demo:</span><button type="button" data-start="demo">Demo track</button><button type="button" data-start="mountain">Mountain trail</button><button type="button" data-start="endless">Endless road</button><button type="button" id="full">Bikes and settings</button></div></div>
       <h2>Bike</h2><div class="cards">${BIKES.map((b, i) => `<button data-bike="${i}"><b>${b.name}</b><span>${b.blurb}</span></button>`).join('')}</div>
-      <h2>Riding</h2><div class="cards"><button data-mode="v1"><b>V1 Raw</b><span>You work the bars and your weight. Hard, and nothing holds the bike up unless you turn on help</span></button><button data-mode="v2"><b>V2 Easy</b><span>Press a side and the bike leans into the turn. Real tyres, engine and jumps, and it won't tip over</span></button><button data-mode="v3"><b>V3 Mix</b><span>V2's easy steering on V1's bike. You shift, throw your weight and get all the torque. Slides, highsides and loop-outs are yours too</span></button></div>
+      <h2>Riding</h2><div class="cards"><button data-mode="v3"><b>V3 Mix</b><span>V2's easy steering on V1's bike. You shift, throw your weight and get all the torque. Slides, highsides and loop-outs are yours too</span></button><button data-mode="v1"><b>V1 Raw</b><span>You work the bars and your weight. Hard, and nothing holds the bike up unless you turn on help</span></button><button data-mode="v2"><b>V2 Easy</b><span>Press a side and the bike leans into the turn. Real tyres, engine and jumps, and it won't tip over</span></button></div>
       <h2>Where</h2><div class="cards"><button data-where="demo"><b>Demo track</b><span>Jumps, berms and whoops</span></button><button data-where="mountain"><b>Mountain trail</b><span>Dirt from a 2,300 ft summit down through deep forest, streams and a lakeside road</span></button><button data-where="endless"><b>Endless road</b><span>Flat, straight and never ends</span></button><button data-where="place"><b>Real roads</b><span id="place-now">Anywhere on Earth: real roads, hills, forests, fields and towns, read from maps and satellite images</span></button></div>
       <section id="places" hidden>
         <form id="find"><input id="find-q" type="search" placeholder="Town, pass, road, or 46.53, 10.45" aria-label="Search for a place"><button>Search</button></form>
@@ -65,6 +70,10 @@ export class Menu {
     const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!;
     const map = new MapPicker($<HTMLCanvasElement>('#pick'), () => (name = ''));
     let name = '';
+    this.map = map;
+    this.el.querySelectorAll<HTMLElement>('[data-start]').forEach((b) => (b.onclick = () => cb.start(b.dataset.start as Demo)));
+    $('#again').onclick = () => cb.again();
+    $('#full').onclick = () => this.show(true);
     const showPrefs = [prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque'])]; this.sync = () => showPrefs.forEach((f) => f()); lensPanel($('#lens'));
     const chips = (list: { name: string; lat: number; lon: number }[]) => $('#found').replaceChildren(...list.map((p) => {
       const b = document.createElement('button');
@@ -97,14 +106,27 @@ export class Menu {
     this.el.querySelector<HTMLElement>('#go')!.onclick = () => cb.go();
     this.el.addEventListener('keydown', (e) => { if (e.code === 'Enter' && (e.target === this.el || e.target === document.body)) cb.go(); });
   }
+  /** Ask where to ride, offering the last real place again if there was one. */
+  ask(last?: { name: string; lat: number; lon: number }) {
+    const $ = (q: string) => this.el.querySelector<HTMLElement>(q)!;
+    this.show(true);
+    this.el.classList.add('asking'); $('#places').hidden = false; $('#build').textContent = 'Ride here';
+    $('#again').hidden = !last;
+    if (last) $('#again').textContent = `Back to ${last.name}`;
+    this.map.fit(); $('#find-q').focus({ preventScroll: true });
+  }
   show(on: boolean) {
+    if (this.asking) {
+      this.el.classList.remove('asking'); this.el.scrollTop = 0;
+      this.el.querySelector<HTMLElement>('#places')!.hidden = true; this.el.querySelector('#build')!.textContent = 'Load the orange square';
+    }
     this.el.hidden = !on;
     if (on) this.el.querySelector<HTMLElement>('#go')!.focus({ preventScroll: true });
     else (document.activeElement as HTMLElement | null)?.blur();
   }
   /** Progress or a problem, next to the map. */
   say(s: string) { this.el.querySelector('#place-msg')!.textContent = s; }
-  busy(on: boolean) { this.el.querySelectorAll<HTMLButtonElement>('#build, #go, [data-where]').forEach((b) => (b.disabled = on)); }
+  busy(on: boolean) { this.el.querySelectorAll<HTMLButtonElement>('#build, #go, #again, #full, [data-where], [data-start]').forEach((b) => (b.disabled = on)); }
   /** Show which world is loaded. */
   markWorld(kind: 'demo' | 'mountain' | 'endless' | 'place', place?: string) {
     this.el.querySelectorAll<HTMLElement>('[data-where]').forEach((b) => b.classList.toggle('on', b.dataset.where === kind));

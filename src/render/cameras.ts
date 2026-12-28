@@ -5,6 +5,8 @@ import type { World } from '../physics/world';
 import type { Pose } from './pose';
 
 /** Camera views, in the order the button goes through them. Add a line here for a new one. Metres, degrees and radians. */
+/** The view you start with: first person. */
+const FIRST = 3;
 export const VIEWS: { name: string; first?: boolean; dist: number; height: number; look: number; fov: number; /** Round from behind the bike. */ around: number }[] = [
   { name: 'Normal', dist: 4.7, height: 1.5, look: 0.5, fov: 60, around: 0 },
   { name: 'Close', dist: 2.9, height: 0.85, look: 0.42, fov: 66, around: 0 },
@@ -20,7 +22,7 @@ export const LENS = { wider: 0, min: 25, max: 125 };
 
 export class CameraRig {
   /** Which of VIEWS, remembered for next time. */
-  view = Math.min(VIEWS.length - 1, Math.max(0, Math.floor(Number(globalThis.localStorage?.getItem('camera'))) || 0));
+  view = Math.min(VIEWS.length - 1, Math.max(0, Math.floor(Number(globalThis.localStorage?.getItem('camera') ?? FIRST)) || 0));
   /** Player's look-around, decays back to centre when riding. */
   yaw = 0;
   pitch = 0;

@@ -67,7 +67,7 @@ curves are estimates. Press G while riding to tune them live.
 
 ## Real roads
 
-Pick a place in the menu and `src/roads/` builds it in a web worker:
+The game opens by asking where to ride (or skip to a demo). Pick a place there or in the menu and `src/roads/` builds it in a web worker:
 
 1. `tiles.ts` downloads OpenStreetMap vector tiles from OpenFreeMap (roads, woods, water, buildings) and puts the road junctions back; `osm.ts` reads them. `elevation.ts` downloads Terrarium
    elevation tiles (OpenStreetMap itself has almost no heights).
