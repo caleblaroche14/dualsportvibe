@@ -1,0 +1,91 @@
+# Dual Sport
+
+A dual sport motorcycle simulator in the browser. Three.js for graphics, its own physics.
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # physics regression tests, including automated laps
+npm run build
+```
+
+Controls are on the start screen (Esc). Keys are defined at the top of `src/input/input.ts`.
+
+## Layout
+
+| Path | What it does |
+| --- | --- |
+| `src/physics/` | The simulation. No DOM or rendering, runs in Node. |
+| `src/physics/specs.ts` | Bike definitions. Add a bike by adding an entry. |
+| `src/physics/motorcycle.ts` | Rigid-body dynamics, suspension, contact, crashes |
+| `src/physics/tyre.ts` | Combined-slip tyre with camber thrust |
+| `src/physics/drivetrain.ts` | Engine, clutch, gearbox |
+| `src/physics/rider.ts` | Balancing, body movement |
+| `src/physics/world.ts` | The `World` interface the bike rides on, and ground types |
+| `src/world/` | Editable heightfield, demo track generator, terrain mesh, scenery |
+| `src/editor/` | Sculpting tools, 2D heightmap, image import/export, saving |
+| `src/v2/` | V2 Easy riding: `bike.ts` (`EasyBike`, same engine, tyres and suspension, but the bike holds the lean you ask for; tune it in `FEEL`) and `input.ts`. V1 Raw is `src/physics/motorcycle.ts` + `rider.ts`. H or the menu swaps them |
+| `src/v3/bike.ts` | V3 Mix: V1's whole bike (`BlendBike extends Motorcycle`) with a rider who steers like V2. Their hold on the lean is limited and fades as a tyre slides, so lowsides, highsides and loop-outs come from the raw physics. Tune it in `BLEND` |
+| `src/ui/miniMap.ts`, `bigMap.ts` | The round, heading-up mini map, always on screen. A click or K opens the fullscreen one, which pauses the ride: drag, scroll to zoom, north up |
+| `src/world/endlessRoad.ts` | Flat road that never ends; scenery repeats every `REPEAT` metres and hops along with the bike |
+| `src/world/mountain.ts` | The mountain trail. `PEAK` sets its height and spread, `SIDES` how the trail zigzags down each side, `GRADE` how steep it may get, `SPRINGS` where streams start. Fords appear wherever a stream meets the trail. Change the number in `MOUNTAIN` in `src/editor/storage.ts` when you reshape it |
+| `src/world/trees.ts` | The tree kinds (`SPECIES`), grown in code, and `Forest`, which draws them. Add a kind to `SPECIES`, then plant it in `pick` in `mountain.ts` |
+| `src/world/grass.ts`, `birds.ts` | Undergrowth that follows the rider, and the flocks overhead |
+| `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
+| `src/world/water.ts` | Moving water for streams and the lake |
+| `src/roads/` | Real places: OpenStreetMap roads, elevation tiles, and the builder that turns them into terrain |
+| `src/render/` | Bike and rider models, cameras (add a view to `VIEWS` in `cameras.ts`), dust and tyre tracks |
+| `src/audio/`, `public/engine-worklet.js` | Synthesised engine, wind, tyre and impact sound |
+| `src/game.ts` | The loop that ties it together |
+
+## How the physics works
+
+Physics runs at 960 Hz. The bike has 6 chassis degrees of freedom plus steering, two
+suspension strokes, two wheel spins, the crank and a moving rider mass.
+
+- Steering is manual. The keys turn the bars (`BARS`), and the lean that follows is physics: at speed the bike
+  falls the other way, so the player has to countersteer into and out of every turn.
+- A key gives the same limited push on the bars (`BARS`) at every speed and lean. Tyre forces, trail and gyroscopics
+  decide how far they turn. No key means free bars: by default nothing centres or balances the bike.
+- The menu sliders (`src/ui/prefs.ts`, saved in the browser) set `HELP`: balance help, torque control, sensitivity, extra push at speed.
+- Balance help (`autoLean`, tuned in `AUTO`) only leans the rider's body, plus a foot down when slow. It never touches the bars, gas or
+  brakes. At full it pushes much harder than a real body could. The lean keys then set how far the bike should lean.
+- Torque control holds back gas to stop wheelies and wheelspin. At 0 the throttle goes straight to the engine.
+- Lean keys move in steps (`src/input/notches.ts`): tap for one step that stays, hold to lean all the way (letting go sits back up), both together to sit up.
+- With the sliders off, no bike has traction control, wheelie control or ABS.
+- Helpers that act as outside forces: a foot-down force below about 9 mph and a small body-control torque while a
+  weight key is held with the front wheel off the ground. Its size is `air` in `SPORT`.
+- The old automatic countersteering is still there as the `balance` assist (off by default, tuned by `STEER`).
+- Wheel spin and crank momentum are traded with the chassis, so gas in the air lifts the
+  nose and rear brake drops it.
+- Tyres share one grip budget between driving, braking and cornering.
+
+Frame: x forward, y up, z right. SI units throughout.
+
+Mass, geometry and gearing are close to published figures. Inertias, damping and torque
+curves are estimates. Press G while riding to tune them live.
+
+## Real roads
+
+Pick a place in the menu and `src/roads/` builds it in a web worker:
+
+1. `tiles.ts` downloads OpenStreetMap vector tiles from OpenFreeMap (roads, woods, water, buildings) and puts the road junctions back; `osm.ts` reads them. `elevation.ts` downloads Terrarium
+   elevation tiles (OpenStreetMap itself has almost no heights).
+2. `build.ts` resamples the heights to a 1 m grid, then grades each road: smoothed, limited to a realistic
+   slope for its class, matched at junctions, and carved into the hillside. Limits are in `MAX_GRADE`.
+3. `roadMesh.ts` drapes pavement and paint on top. Dirt and gravel are surfaces in the terrain.
+
+Width, surface and class come from OSM tags, with defaults in `CLASS` and `surfaceOf`. The ground is a
+heightfield, so tunnels are left out and a bridge over another road becomes a level crossing.
+
+Place search uses Nominatim and the picker shows openstreetmap.org tiles. These are free shared services with
+usage limits: fine for personal use, but host your own or use a paid provider before launching publicly.
+Map data is © OpenStreetMap contributors (ODbL), and that credit has to stay visible.
+
+## Crashes
+
+- `src/physics/ragdoll.ts`: the thrown rider, 13 bodies and 12 joints with human ranges of motion, stepped with the bike. It
+  hits the ground, trees and the bike, and pushes back on the bike. Starts from the riding pose (`seat.ts`) and speed.
+- `src/physics/injuries.ts`: injuries from measured contact force, joint bending, neck pull, head acceleration and slide energy.
+  Limits are tables at the top, rounded from impact research. A game estimate, not medical advice.
+- `src/ui/injuryPanel.ts`: the body diagram and list.

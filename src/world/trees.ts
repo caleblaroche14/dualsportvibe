@@ -1,0 +1,369 @@
+import * as THREE from 'three';
+import type { Obstacle } from '../physics/world';
+import { mulberry } from './demoTrack';
+
+/** A kind of tree: how to grow one, and what it looks like from far away. Sizes in metres at scale 1. */
+interface Species {
+  name: string;
+  /** Trunk radius a bike would hit. */
+  trunk: number;
+  /** Different trees grown of this kind. */
+  variants: number;
+  grow(seed: number): THREE.BufferGeometry;
+  /** Distant stand-in: height, half width, colour, rounded crown or pointed. */
+  far: { h: number; w: number; color: number; round: boolean };
+}
+
+type RGB = THREE.Color;
+/** Which quarter of the foliage picture a triangle uses. */
+const BARK = 0, NEEDLES = 1, LEAVES = 2;
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), C = (h: number) => new THREE.Color(h);
+
+/** Collects coloured triangles, with a direction to catch light from and a piece of the foliage picture. */
+class Shape {
+  private pos: number[] = []; private nor: number[] = []; private col: number[] = []; private uv: number[] = [];
+  private c = new THREE.Color(); private n = new THREE.Vector3();
+  private point(p: THREE.Vector3, n: THREE.Vector3, color: RGB, k: number, u: number, v: number, part: number) {
+    this.pos.push(p.x, p.y, p.z); this.n.copy(n).normalize(); this.nor.push(this.n.x, this.n.y, this.n.z);
+    this.c.copy(color).multiplyScalar(k); this.col.push(this.c.r, this.c.g, this.c.b); this.uv.push((part + 0.01 + u * 0.98) / 3, v);
+  }
+  tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, n: THREE.Vector3[], color: RGB, k = [1, 1, 1]) { [a, b, c].forEach((p, i) => this.point(p, n[i], color, k[i], 0.5, 0.5, BARK)); }
+  /** A flat card of foliage. `a`-`b` is the near edge, `c`-`d` the far one. */
+  card(q: THREE.Vector3[], n: THREE.Vector3[], color: RGB, k: number[], part: number) {
+    const uv = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    for (const i of [0, 1, 2, 2, 1, 3]) this.point(q[i], n[i], color, k[i], uv[i][0], uv[i][1], part);
+  }
+  /** Tapered limb between two points. */
+  limb(a: THREE.Vector3, b: THREE.Vector3, ra: number, rb: number, sides: number, color: (k: number) => RGB) {
+    const d = b.clone().sub(a).normalize(), u = V(Math.abs(d.y) > 0.9 ? 1 : 0, Math.abs(d.y) > 0.9 ? 0 : 1, 0).cross(d).normalize(), v = d.clone().cross(u);
+    const out = (i: number) => { const q = (i / sides) * Math.PI * 2; return u.clone().multiplyScalar(Math.cos(q)).addScaledVector(v, Math.sin(q)); };
+    for (let i = 0; i < sides; i++) {
+      const m = out(i), n = out(i + 1), A = a.clone().addScaledVector(m, ra), B = a.clone().addScaledVector(n, ra), D = b.clone().addScaledVector(m, rb), E = b.clone().addScaledVector(n, rb), k = color(i);
+      this.tri(A, D, B, [m, m, n], k); this.tri(B, D, E, [n, m, n], k);
+    }
+  }
+  /** A ring of drooping boughs round the trunk. */
+  boughs(at: THREE.Vector3, r: number, droop: number, count: number, turn: number, rnd: () => number, color: RGB) {
+    for (let i = 0; i < count; i++) {
+      const q = turn + ((i + rnd() * 0.5) / count) * Math.PI * 2, l = r * (0.8 + rnd() * 0.4), w = l * (0.36 + rnd() * 0.1), cx = Math.cos(q), cz = Math.sin(q), tilt = (rnd() - 0.5) * 0.5 * w, y = at.y + (rnd() - 0.5) * r * 0.2;
+      const p = (out: number, side: number, up: number) => V(at.x + cx * out - cz * side, y + up, at.z + cz * out + cx * side), n = (side: number) => V(cx * 0.75 - cz * side, 0.8, cz * 0.75 + cx * side);
+      const shade = 0.8 + rnd() * 0.4;
+      this.card([p(-0.05 * l, -w, l * 0.12 - tilt), p(-0.05 * l, w, l * 0.12 + tilt), p(l, -w, -l * droop - tilt), p(l, w, -l * droop + tilt)], [n(-0.4), n(0.4), n(-0.4), n(0.4)], color, [0.5, 0.5, 1.15, 1.15].map((k) => k * shade), NEEDLES);
+    }
+  }
+  /** A loose ball of leaves: cards turned every way, lit as if round. */
+  leaves(o: THREE.Vector3, r: number, flat: number, rnd: () => number, color: RGB, count = 9) {
+    for (let i = 0; i < count; i++) {
+      const up = 1 - (2 * (i + 0.5)) / count, q = i * 2.4 + rnd(), side = Math.sqrt(1 - up * up), out = V(Math.cos(q) * side, up, Math.sin(q) * side), mid = o.clone().add(V(out.x, out.y * flat, out.z).multiplyScalar(r * 0.52));
+      const a = V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(out).normalize(), b = a.clone().cross(out).addScaledVector(out, (rnd() - 0.5) * 0.9).normalize(), w = r * (0.72 + rnd() * 0.25), shade = 0.85 + rnd() * 0.3;
+      const pts = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => mid.clone().addScaledVector(a, x * w).addScaledVector(b, y * w));
+      this.card(pts, pts.map((p) => p.clone().sub(o).normalize().add(V(0, 0.45, 0))), color, pts.map((p) => shade * (0.78 + 0.32 * Math.max(-1, Math.min(1, (p.y - o.y) / r)))), LEAVES);
+    }
+  }
+  done() {
+    const g = new THREE.BufferGeometry();
+    for (const [name, a, n] of [['position', this.pos, 3], ['normal', this.nor, 3], ['color', this.col, 3], ['uv', this.uv, 2]] as const) g.setAttribute(name, new THREE.Float32BufferAttribute(a, n));
+    return g;
+  }
+}
+
+/** Bark (plain), a spray of needles and a cluster of leaves, side by side. White, so each tree brings its own colour. */
+function foliagePicture() {
+  const S = 256, el = document.createElement('canvas'), g = el.getContext('2d')!, rnd = mulberry(4);
+  el.width = S * 3; el.height = S;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+  const grey = (a: number, b: number) => { const v = Math.round(a + rnd() * (b - a)); return `rgb(${v},${v},${v})`; };
+  g.save(); g.beginPath(); g.rect(S, 0, S, S); g.clip(); g.lineCap = 'round';
+  // The bough grows up the picture from the bottom middle: side twigs, each fringed with needles.
+  const line = (x: number, y: number, x2: number, y2: number, w: number) => { g.lineWidth = w; g.beginPath(); g.moveTo(S * 1.5 + x, S - y); g.lineTo(S * 1.5 + x2, S - y2); g.stroke(); };
+  for (let i = 0; i < 30; i++) {
+    const k = i / 29, y = 4 + k * (S - 42), side = i % 2 ? 1 : -1, l = (S * 0.46) * (1 - k * 0.8) * Math.min(1, 0.55 + k * 2.4) * (0.85 + rnd() * 0.25), a = 0.62 + rnd() * 0.25, ex = side * l * Math.cos(a * 0.8), ey = y + l * Math.sin(a) * 0.8;
+    g.strokeStyle = '#8d8d8d'; line(0, y, ex, ey, 3);
+    for (let q = 0; q < 19; q++) { const u = q / 18, bx = ex * u, by = y + (ey - y) * u, f = 13 + rnd() * 9; for (const d of [-0.9, 0.9]) { const h = Math.atan2(ey - y, ex) + d * (0.7 + rnd() * 0.5); g.strokeStyle = grey(165, 255); line(bx, by, bx + Math.cos(h) * f, by + Math.sin(h) * f, 3.4); } }
+  }
+  for (let q = 0; q < 26; q++) { const y = S - 60 + q * 1.6, d = q % 2 ? 1 : -1; g.strokeStyle = grey(180, 255); line(0, y, d * 12, y + 13, 3.4); }
+  g.restore();
+  g.save(); g.beginPath(); g.rect(S * 2, 0, S, S); g.clip();
+  for (let i = 0; i < 230; i++) {
+    const q = rnd() * 6.28, d = Math.sqrt(rnd()) * S * 0.43 * (0.8 + 0.2 * Math.sin(q * 5)), x = S * 2.5 + Math.cos(q) * d, y = S / 2 + Math.sin(q) * d, r = 9 + rnd() * 6;
+    g.fillStyle = grey(140 + (i / 230) * 60, 255); g.beginPath(); g.ellipse(x, y, r, r * 0.55, rnd() * 3.14, 0, 6.29); g.fill();
+  }
+  g.restore();
+  // Clear pixels take the colour of the leaves, so edges don't go dark further away.
+  const d = g.getImageData(0, 0, S * 3, S);
+  for (let i = 0; i < d.data.length; i += 4) if (d.data[i + 3] < 8) d.data[i] = d.data[i + 1] = d.data[i + 2] = 205;
+  const t = new THREE.DataTexture(new Uint8Array(d.data.buffer), S * 3, S);
+  // The canvas counts rows from the top; the picture's bottom is where each bough starts.
+  const flip = new Uint8Array(d.data.length), row = S * 3 * 4;
+  for (let y = 0; y < S; y++) flip.set(d.data.subarray((S - 1 - y) * row, (S - y) * row), y * row);
+  t.image.data = flip; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
+
+/** Any evergreen: boughs in rings up a slightly crooked trunk. */
+function conifer(seed: number, o: { h: number; r: number; trunk: number; bare: number; layers: number; points: number; taper: number; droop: number; bark: number; green: [number, number]; sides?: number }) {
+  const rnd = mulberry(seed), s = new Shape(), lx = (rnd() - 0.5) * o.h * 0.04, lz = (rnd() - 0.5) * o.h * 0.04, bark = C(o.bark), a = C(o.green[0]), b = C(o.green[1]);
+  const mid = (k: number) => V(lx * k * k, o.h * k, lz * k * k), sides = o.sides ?? 6, tone = Array.from({ length: sides }, () => bark.clone().multiplyScalar(0.75 + rnd() * 0.5));
+  const cuts = o.bare > 0.25 ? [0, 0.04, o.bare, 0.97] : [0, 0.97];
+  for (let i = 0; i + 1 < cuts.length; i++) { const w = (k: number) => o.trunk * (1.02 - k) * (k === 0 && cuts.length > 2 ? 1.5 : 1); s.limb(mid(cuts[i]).setY(i ? o.h * cuts[i] : -0.8), mid(cuts[i + 1]), w(cuts[i]), w(cuts[i + 1]), sides, (q) => tone[q]); }
+  for (let i = 0; i < o.layers; i++) {
+    const k = i / (o.layers - 1), r = o.r * ((1 - k) ** o.taper * 0.9 + 0.1) * (0.82 + rnd() * 0.36) * (i === 0 ? 0.75 : 1);
+    s.boughs(mid(o.bare + (0.965 - o.bare) * k), r, o.droop * (1 - 1.1 * k), Math.max(4, Math.round(o.points * (1 - 0.35 * k))), rnd() * 6, rnd, a.clone().lerp(b, rnd()));
+  }
+  // The very tip, pointing up.
+  const tip = mid(0.94), l = o.h * 0.075, w = l * 0.3;
+  for (const [x, z] of [[1, 0], [0, 1]]) s.card([V(tip.x - x * w, tip.y, tip.z - z * w), V(tip.x + x * w, tip.y, tip.z + z * w), V(tip.x - x * w, tip.y + l, tip.z - z * w), V(tip.x + x * w, tip.y + l, tip.z + z * w)], [0, 1, 2, 3].map(() => V(0, 1, 0)), b, [0.8, 0.8, 1.1, 1.1], NEEDLES);
+  // Dead stubs and the odd low bough on a bare trunk.
+  if (o.bare > 0.25) for (let i = 0; i < 6; i++) { const y = o.h * (o.bare * (0.45 + 0.5 * rnd())), q = rnd() * 6.28, l = o.r * (0.25 + rnd() * 0.3), p = V(Math.cos(q) * l, y - l * 0.1, Math.sin(q) * l); s.limb(V(0, y, 0), p, o.trunk * 0.12, 0.03, 3, () => bark); if (i % 2) s.boughs(p, l * 0.7, 0.2, 4, q, rnd, a); }
+  return s.done();
+}
+/** Broadleaf: a trunk that forks a few times, with leaves on every end. */
+function broadleaf(seed: number, o: { h: number; trunk: number; forks: number; spread: number; leaf: number; flat: number; colors: number[]; bark: (k: number, rnd: () => number) => number }) {
+  const rnd = mulberry(seed), s = new Shape(), pick = () => C(o.colors[Math.floor(rnd() * o.colors.length)]).multiplyScalar(0.85 + rnd() * 0.3);
+  let at = V(0, -0.5, 0); const bits = 5, top = o.h * 0.7;
+  for (let i = 0; i < bits; i++) { // trunk in short lengths, for bark bands and a bend
+    const b = V(at.x + (rnd() - 0.5) * 0.35, ((i + 1) / bits) * top, at.z + (rnd() - 0.5) * 0.35), w = (k: number) => o.trunk * (1.1 - 0.72 * k);
+    s.limb(at, b, w(i / bits), w((i + 1) / bits), 6, () => C(o.bark(i, rnd))); at = b;
+    if (i >= 1) for (let f = 0; f < o.forks; f++) {
+      const q = rnd() * 6.28, l = o.spread * (0.55 + rnd() * 0.5) * (1.15 - (i / bits) * 0.6), e = V(at.x + Math.cos(q) * l, at.y + l * (0.35 + rnd() * 0.5), at.z + Math.sin(q) * l);
+      s.limb(at, e, o.trunk * 0.32, o.trunk * 0.12, 3, () => C(o.bark(i, rnd)));
+      s.leaves(e, o.leaf * (0.85 + rnd() * 0.5), o.flat, rnd, pick());
+    }
+  }
+  s.leaves(V(at.x, at.y + o.leaf * 0.6, at.z), o.leaf * 1.25, o.flat, rnd, pick());
+  return s.done();
+}
+function snag(seed: number) {
+  const rnd = mulberry(seed), s = new Shape(), h = 7 + rnd() * 6, grey = () => C(0x8b8377).multiplyScalar(0.7 + rnd() * 0.5);
+  s.limb(V(0, -0.5, 0), V(rnd() - 0.5, h, rnd() - 0.5), 0.3, 0.07, 6, grey);
+  for (let i = 0; i < 9; i++) { const y = h * (0.25 + rnd() * 0.65), q = rnd() * 6.28, l = 0.6 + rnd() * 1.8; s.limb(V(0, y, 0), V(Math.cos(q) * l, y + l * (rnd() - 0.2), Math.sin(q) * l), 0.07, 0.015, 3, grey); }
+  return s.done();
+}
+
+function shrub(seed: number, colors: number[]) {
+  const rnd = mulberry(seed), s = new Shape();
+  for (let i = 0; i < 4; i++) { const q = i * 1.7 + rnd(), d = i ? 0.28 + rnd() * 0.25 : 0, r = 0.42 + rnd() * 0.22; s.leaves(V(Math.cos(q) * d, r * 0.75, Math.sin(q) * d), r, 0.85, rnd, C(colors[Math.floor(rnd() * colors.length)]), 7); }
+  return s.done();
+}
+function boulder(seed: number) {
+  const rnd = mulberry(seed), s = new Shape(), g = new THREE.IcosahedronGeometry(1, 1).attributes.position, at = new Map<string, THREE.Vector3>();
+  const p = (i: number) => { const k = [g.getX(i), g.getY(i), g.getZ(i)].map((v) => v.toFixed(3)).join(); let v = at.get(k); if (!v) at.set(k, (v = V(g.getX(i), g.getY(i) * 0.72, g.getZ(i)).multiplyScalar(0.42 + rnd() * 0.2).add(V(0, 0.12, 0)))); return v; };
+  for (let i = 0; i < g.count; i += 3) { const [a, b, c] = [p(i), p(i + 1), p(i + 2)], n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(); s.tri(a, b, c, [n, n, n], C(0x9d978c).multiplyScalar(0.8 + rnd() * 0.3)); }
+  return s.done();
+}
+/** A round hay bale on its side. */
+function bale(seed: number) {
+  const rnd = mulberry(seed), s = new Shape(), N = 14, R = 0.75, p = (i: number, z: number, r = R) => V(Math.cos((i / N) * 6.2832) * r, R - 0.05 + Math.sin((i / N) * 6.2832) * r, z);
+  for (let i = 0; i < N; i++) {
+    const a = p(i, -0.6), b = p(i + 1, -0.6), c = p(i, 0.6), d = p(i + 1, 0.6), n = V(Math.cos(((i + 0.5) / N) * 6.2832), Math.sin(((i + 0.5) / N) * 6.2832), 0), k = () => C(0xc9a95c).multiplyScalar(0.82 + rnd() * 0.3);
+    s.tri(a, b, c, [n, n, n], k()); s.tri(c, b, d, [n, n, n], k());
+    for (const z of [-0.6, 0.6]) { const e = V(0, 0, Math.sign(z)); for (const [r0, r1] of [[0, 0.4], [0.4, R]]) { const t = k().multiplyScalar(r0 ? 0.92 : 0.8); s.tri(p(i, z, r0), p(i + 1, z, r1), p(i, z, r1), [e, e, e], t); if (r0) s.tri(p(i, z, r0), p(i + 1, z, r0), p(i + 1, z, r1), [e, e, e], t); } }
+  }
+  return s.done();
+}
+
+export const SPECIES: Species[] = [
+  { name: 'pine', trunk: 0.24, variants: 3, far: { h: 15, w: 2.7, color: 0x47653a, round: false }, grow: (s) => conifer(s, { h: 15, r: 3, trunk: 0.27, bare: 0.3, layers: 11, points: 6, taper: 0.6, droop: 0.05, bark: 0x8a705c, green: [0x557a3a, 0x74934a] }) },
+  { name: 'spruce', trunk: 0.2, variants: 3, far: { h: 14, w: 1.9, color: 0x365640, round: false }, grow: (s) => conifer(s, { h: 14, r: 2.1, trunk: 0.21, bare: 0.08, layers: 17, points: 7, taper: 0.9, droop: 0.42, bark: 0x6e6153, green: [0x3b6645, 0x527c54] }) },
+  { name: 'fir', trunk: 0.26, variants: 3, far: { h: 18, w: 3, color: 0x3a5a36, round: false }, grow: (s) => conifer(s, { h: 18, r: 3.4, trunk: 0.29, bare: 0.12, layers: 17, points: 7, taper: 0.8, droop: 0.28, bark: 0x74685a, green: [0x42693a, 0x5f8748] }) },
+  { name: 'giant', trunk: 1.45, variants: 2, far: { h: 52, w: 6.2, color: 0x3c5c36, round: false }, grow: (s) => conifer(s, { h: 52, r: 7, trunk: 1.5, bare: 0.36, layers: 22, points: 8, taper: 0.6, droop: 0.3, bark: 0x8f6a55, green: [0x456b3c, 0x5c8049], sides: 11 }) },
+  { name: 'maple', trunk: 0.3, variants: 3, far: { h: 12, w: 4.1, color: 0x5c7a30, round: true }, grow: (s) => broadleaf(s, { h: 12, trunk: 0.32, forks: 2, spread: 3.2, leaf: 1.9, flat: 0.8, colors: [0x6c9438, 0x85a642, 0x5d8436, 0xa8ab40], bark: () => 0x7a6f62 }) },
+  { name: 'birch', trunk: 0.16, variants: 3, far: { h: 13, w: 2.5, color: 0x8b9c3e, round: true }, grow: (s) => broadleaf(s, { h: 13, trunk: 0.17, forks: 1, spread: 1.7, leaf: 1.35, flat: 1.1, colors: [0x9dba48, 0xbcc44e, 0x88a642, 0xd8c24a], bark: (_, r) => (r() < 0.16 ? 0x3a3834 : 0xd9d6cb) }) },
+  { name: 'snag', trunk: 0.26, variants: 2, far: { h: 9, w: 0.5, color: 0x837b70, round: false }, grow: snag },
+  // Small things, too low to see from far off. No trunk means the bike rides over them.
+  { name: 'bush', trunk: 0, variants: 2, far: { h: 0, w: 0, color: 0, round: true }, grow: (s) => shrub(s, [0x5d7c34, 0x71903f, 0x4c6b30]) },
+  { name: 'sage', trunk: 0, variants: 2, far: { h: 0, w: 0, color: 0, round: true }, grow: (s) => shrub(s, [0x87906a, 0x9a9a72, 0x757f5c]) },
+  { name: 'boulder', trunk: 0, variants: 2, far: { h: 0, w: 0, color: 0, round: true }, grow: boulder },
+  { name: 'bale', trunk: 0.72, variants: 1, far: { h: 0, w: 0, color: 0, round: true }, grow: bale },
+];
+/** Species numbers by name. */
+export const KIND = Object.fromEntries(SPECIES.map((s, i) => [s.name, i])) as Record<string, number>;
+
+const CELL = 8, NONE: Obstacle[] = [];
+/** Every tree in a world, packed small, findable by place. */
+export class TreeSet {
+  /** x, z, scale, turn, species, five numbers a tree. */
+  data: Float32Array = new Float32Array(5 * 2000);
+  count = 0;
+  /** Trees sorted by 8 m square: those of square c are order[start[c]] to order[start[c + 1] - 1]. */
+  start = new Uint32Array(0); order = new Uint32Array(0);
+  readonly side: number;
+  constructor(readonly size: number, readonly cx = 0, readonly cz = 0) { this.side = Math.ceil(size / CELL); }
+  add(x: number, z: number, scale: number, turn: number, kind: number) {
+    if ((this.count + 1) * 5 > this.data.length) { const d = new Float32Array(this.data.length * 2); d.set(this.data); this.data = d; }
+    this.data.set([x, z, scale, turn, kind], this.count++ * 5);
+  }
+  private square(x: number, z: number) { const c = (v: number) => Math.min(this.side - 1, Math.max(0, Math.floor((v + this.size / 2) / CELL))); return c(z - this.cz) * this.side + c(x - this.cx); }
+  finish() {
+    this.data = this.data.slice(0, this.count * 5);
+    this.start = new Uint32Array(this.side * this.side + 1); this.order = new Uint32Array(this.count);
+    for (let i = 0; i < this.count; i++) this.start[this.square(this.data[i * 5], this.data[i * 5 + 1]) + 1]++;
+    for (let c = 0; c < this.side * this.side; c++) this.start[c + 1] += this.start[c];
+    const next = this.start.slice();
+    for (let i = 0; i < this.count; i++) this.order[next[this.square(this.data[i * 5], this.data[i * 5 + 1])]++] = i;
+  }
+  /** How many trees stand in the 8 m square round a place. */
+  density(x: number, z: number) {
+    if (Math.abs(x - this.cx) >= this.size / 2 || Math.abs(z - this.cz) >= this.size / 2) return 0;
+    const c = this.square(x, z); return this.start[c + 1] - this.start[c];
+  }
+  /** Calls back with every tree in the squares within `r` of a place. */
+  near(x: number, z: number, r: number, f: (i: number) => void) {
+    x -= this.cx; z -= this.cz;
+    const h = this.size / 2 + r;
+    if (Math.abs(x) > h || Math.abs(z) > h) return;
+    const c = (v: number) => Math.floor((v + this.size / 2) / CELL), lim = (v: number) => Math.min(this.side - 1, Math.max(0, v));
+    for (let j = lim(c(z - r)); j <= lim(c(z + r)); j++) { const a = this.start[j * this.side + lim(c(x - r))], b = this.start[j * this.side + lim(c(x + r)) + 1]; for (let q = a; q < b; q++) f(this.order[q]); }
+  }
+  /** Trunks for the bike to hit, looked up a square at a time. */
+  finder() {
+    const seen = new Map<number, Obstacle[]>();
+    return (x: number, z: number): readonly Obstacle[] => {
+      const key = Math.floor(z / CELL) * 65536 + Math.floor(x / CELL);
+      let list = seen.get(key);
+      if (!list) {
+        if (seen.size > 4000) seen.clear();
+        list = NONE;
+        const made: Obstacle[] = [], d = this.data;
+        this.near((Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL, CELL, (i) => { const o = i * 5; if (SPECIES[d[o + 4]].trunk) made.push({ x: d[o], z: d[o + 1], r: SPECIES[d[o + 4]].trunk * d[o + 2], h: 6 }); });
+        if (made.length) list = made;
+        seen.set(key, list);
+      }
+      return list;
+    };
+  }
+}
+
+const NEAR = 165, BLOCK = 256, SHADE = 48;
+interface Stand { set: TreeSet; heights: Float32Array; far: { mesh: THREE.InstancedMesh; x: number; z: number; list: number[] }[] }
+/** Draws TreeSets: full trees around the viewer, simple shapes all the way out. */
+export class Forest {
+  readonly group = new THREE.Group();
+  private near: THREE.InstancedMesh[] = [];
+  private shaded = new Map<THREE.InstancedMesh, number>();
+  private first: number[] = [];
+  private stands = new Map<string, Stand>();
+  private pointed = farCone(); private round = farBall();
+  private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide, map: foliagePicture(), alphaTest: 0.42 });
+  private farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+  private hole = { value: new THREE.Vector3(1e9, 0, 1e9) };
+  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private c = new THREE.Color();
+
+  /** `thin`: share of the trees still drawn beyond 1.5 km, thinning out `from` this far. */
+  constructor(set: TreeSet | undefined, private ground: { heightAt(x: number, z: number): number }, private see: number, private thin = 0.55, private from = 700) {
+    SPECIES.forEach((sp, k) => {
+      this.first[k] = this.near.length;
+      for (let v = 0; v < sp.variants; v++) {
+        const mesh = new THREE.InstancedMesh(sp.grow(k * 31 + v * 7 + 5), this.mat, 1600);
+        mesh.setColorAt(0, this.c.set(1, 1, 1)); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = true;
+        // Shadows only show close by, so only the closest trees, kept at the front of the list, are drawn into them.
+        const full = { n: 0 }; mesh.onBeforeShadow = () => { full.n = mesh.count; mesh.count = this.shaded.get(mesh) ?? 0; }; mesh.onAfterShadow = () => { mesh.count = full.n; };
+        this.near.push(mesh); this.group.add(mesh);
+      }
+    });
+    // Both sides of a leaf take the light of the tree's outline, so crowns look soft and full.
+    this.mat.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+        // Leaves dissolve right in front of the camera, so they never blind the rider.
+        .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (vMapUv.x > .334 && length(vViewPosition) < 2. + 3.5*fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)) discard;');
+    };
+    // Distant trees step aside where the full ones stand.
+    this.farMat.onBeforeCompile = (s) => {
+      s.uniforms.hole = this.hole;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 hole;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (distance(instanceMatrix[3].xz, hole.xz) < ${NEAR.toFixed(1)}) transformed *= 0.;`);
+    };
+    if (set) for (const _ of this.add('all', set)) { /* all at once */ }
+  }
+  /** Add trees, a block at a time so it can be spread over frames. `heights`: the ground at each tree, if known. */
+  *add(key: string, set: TreeSet, heights?: Float32Array): Generator<void> {
+    const lists = new Map<string, number[]>(), d = set.data, st: Stand = { set, heights: heights ?? new Float32Array(set.count), far: [] };
+    if (!heights) for (let i = 0; i < set.count; i++) st.heights[i] = this.ground.heightAt(d[i * 5], d[i * 5 + 1]);
+    this.stands.set(key, st);
+    for (let i = 0; i < set.count; i++) {
+      const o = i * 5, f = SPECIES[d[o + 4]].far;
+      if (!f.h) continue;
+      const k = `${Math.floor(d[o] / BLOCK)},${Math.floor(d[o + 1] / BLOCK)},${+f.round}`, l = lists.get(k);
+      if (l) l.push(i); else lists.set(k, [i]);
+    }
+    const rnd = mulberry(9);
+    for (const [k, list] of lists) {
+      yield;
+      if (this.stands.get(key) !== st) return; // dropped meanwhile
+      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } // shuffled, so thinning is even
+      const [bx, bz, r] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(r ? this.round : this.pointed, this.farMat, list.length);
+      list.forEach((i, a) => mesh.setColorAt(a, this.tint(set, i, this.c.set(SPECIES[d[i * 5 + 4]].far.color))));
+      const block = { mesh, list, x: (bx + 0.5) * BLOCK, z: (bz + 0.5) * BLOCK };
+      this.seat(st, block); st.far.push(block); this.group.add(mesh);
+    }
+    this.hole.value.x = 1e9;
+  }
+  remove(key: string) {
+    const st = this.stands.get(key);
+    if (!st) return;
+    this.stands.delete(key);
+    for (const { mesh } of st.far) { this.group.remove(mesh); mesh.dispose(); }
+  }
+  /** Every tree its own shade. */
+  private tint(set: TreeSet, i: number, c: THREE.Color) { const t = set.data[i * 5 + 3], a = (t * 7.13) % 1, b = (t * 3.71) % 1; c.r *= 0.78 + a * 0.5; c.g *= 0.82 + a * 0.36; c.b *= 0.78 + b * 0.4; return c; }
+
+  /** Re-seat every tree, after the ground changes. With a place, only the stands around it. */
+  settle(x?: number, z?: number) {
+    for (const st of this.stands.values()) {
+      const d = st.set.data, r = st.set.size / 2 + 300;
+      if (x !== undefined && z !== undefined && (Math.abs(x - st.set.cx) > r || Math.abs(z - st.set.cz) > r)) continue;
+      for (let i = 0; i < st.set.count; i++) st.heights[i] = this.ground.heightAt(d[i * 5], d[i * 5 + 1]);
+      for (const f of st.far) this.seat(st, f);
+    }
+    this.hole.value.x = 1e9;
+  }
+  private seat({ set, heights }: Stand, { mesh, list }: Stand['far'][number]) {
+    const d = set.data;
+    list.forEach((i, a) => { const o = i * 5, f = SPECIES[d[o + 4]].far, s = d[o + 2]; mesh.setMatrixAt(a, this.m.compose(this.p.set(d[o], heights[i] - 0.3, d[o + 1]), this.q.setFromAxisAngle(UP, d[o + 3]), this.s.set(f.w * s, f.h * s, f.w * s))); });
+    mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
+  }
+  update(cam: THREE.Vector3) {
+    for (const st of this.stands.values()) for (const f of st.far) {
+      // Thin the forest with distance: far off, some of the trees look like all of them.
+      const d = Math.hypot(f.x - cam.x, f.z - cam.z);
+      f.mesh.visible = d < this.see + BLOCK * 0.7;
+      f.mesh.count = Math.ceil(f.list.length * (d < this.from ? 1 : d > 1500 ? this.thin : 1 - ((1 - this.thin) * (d - this.from)) / (1500 - this.from)));
+    }
+    const h = this.hole.value;
+    if (Math.hypot(h.x - cam.x, h.z - cam.z) < 14) return;
+    h.set(cam.x, 0, cam.z);
+    for (const m of this.near) m.count = 0;
+    const fill = (from: number, to: number) => { for (const { set, heights } of this.stands.values()) { const d = set.data; set.near(h.x, h.z, to, (i) => {
+      const o = i * 5, away = Math.hypot(d[o] - h.x, d[o + 1] - h.z);
+      if (away >= to || away < from) return;
+      const k = d[o + 4], mesh = this.near[this.first[k] + (i % SPECIES[k].variants)];
+      if (mesh.count >= mesh.instanceMatrix.count) return;
+      const a = mesh.count++, s = d[o + 2];
+      mesh.setMatrixAt(a, this.m.compose(this.p.set(d[o], heights[i], d[o + 1]), this.q.setFromAxisAngle(UP, d[o + 3]), this.s.setScalar(s)));
+      mesh.setColorAt(a, this.tint(set, i, this.c.set(1, 1, 1)));
+    }); } };
+    fill(0, SHADE); for (const m of this.near) this.shaded.set(m, m.count);
+    fill(SHADE, NEAR);
+    for (const m of this.near) { m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; }
+  }
+  dispose() {
+    for (const k of [...this.stands.keys()]) this.remove(k);
+    for (const m of this.near) { m.geometry.dispose(); m.dispose(); }
+    this.pointed.dispose(); this.round.dispose();
+    this.mat.map!.dispose(); this.mat.dispose(); this.farMat.dispose(); this.group.removeFromParent();
+  }
+}
+const UP = new THREE.Vector3(0, 1, 0);
+function farCone() {
+  const pos: number[] = [], col: number[] = [], n = 5;
+  for (const [y0, y1, r] of [[0.1, 0.66, 1], [0.42, 1, 0.66]]) for (let i = 0; i < n; i++) { const p = (q: number) => [Math.cos((q / n) * 6.283) * r, y0, Math.sin((q / n) * 6.283) * r]; pos.push(0, y1, 0, ...p(i + 1), ...p(i)); col.push(0.95, 0.95, 0.95, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  return g;
+}
+function farBall() {
+  const g = new THREE.IcosahedronGeometry(1, 0).toNonIndexed(), n = g.attributes.position.count, c = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) c.fill(0.72 + 0.28 * (g.attributes.position.getY(i) * 0.5 + 0.5), i * 3, i * 3 + 3);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g.scale(1, 0.38, 1).translate(0, 0.6, 0);
+}

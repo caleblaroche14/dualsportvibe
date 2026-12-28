@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dual Sport</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%23c9862b' stroke-width='6' stroke-dasharray='4 2.2'/></svg>" />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud" hidden>
+      <div id="status"></div>
+      <div id="quick"><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-swap"><span id="hud-mode"></span> <kbd>H</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
+      <canvas id="minimap" role="button" title="Open the map (K)" aria-label="Mini map. Click or press K for the full map"></canvas>
+      <canvas id="body-gauge"></canvas>
+      <canvas id="dash"></canvas>
+      <pre id="telemetry" hidden></pre>
+      <div id="credit" hidden>OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors. Land cover: Impact Observatory, Microsoft, Esri. Photos: USGS, Sentinel-2 cloudless by EOX (Copernicus Sentinel data)</div>
+      <div id="hint" role="status" hidden></div>
+      <div id="crash" hidden></div>
+    </div>
+    <div id="toast" role="status"></div>
+    <div id="bigmap" hidden>
+      <canvas aria-label="Map. Drag to move, scroll to zoom"></canvas>
+      <div class="mapkeys"><button type="button" data-map="close">Back to riding <kbd>K</kbd></button><button type="button" data-map="me">Find me <kbd>Space</kbd></button><button type="button" data-map="in" aria-label="Zoom in">+</button><button type="button" data-map="out" aria-label="Zoom out">−</button></div>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+    </div>
+    <aside id="editor" hidden></aside>
+    <main id="menu"></main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
