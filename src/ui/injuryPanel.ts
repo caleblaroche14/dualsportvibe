@@ -44,7 +44,7 @@ export class InjuryPanel {
     $('strong').textContent = reason;
     // What R does here, as its button on the ride screen says.
     const again = document.getElementById('hud-road')!.textContent!.startsWith('Restart');
-    $('.next').innerHTML = PHONE ? (again ? 'Tap Restart run to go again' : 'Tap Back to road to get up') : `Press <kbd>R</kbd> to ${again ? 'go again from the start' : 'get back on the road'}`;
+    $('.next').innerHTML = PHONE ? (again ? 'Tap Restart run to go again' : 'Tap Back to road to get up') : `Press <kbd>R</kbd> to ${again ? 'go again from the start' : 'get back on the road'}, or <kbd>2</kbd> to watch that again`;
     const levels = log.levels();
     for (const g of this.el.querySelectorAll<SVGGElement>('[data-r]')) g.setAttribute('class', `l${levels.get(g.dataset.r as Region) ?? 0}`);
     const rows = list.filter((i) => !i.rash).map((i) => ({ level: i.level, name: i.name, weeks: i.weeks }));

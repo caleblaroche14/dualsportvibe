@@ -13,15 +13,20 @@
     <div id="blackout"></div>
     <div id="hud" hidden>
       <div id="status"></div>
-      <div id="quick"><button type="button" id="hud-menu">Menu <kbd>Esc</kbd></button><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-hill" hidden><span>New hill</span> <kbd>Enter</kbd></button><button type="button" id="hud-flip" hidden><span>Ride down</span> <kbd>1</kbd></button><button type="button" id="hud-race" hidden>Summit Drop <kbd>O</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
+      <div id="quick"><button type="button" id="hud-menu">Menu <kbd>Esc</kbd></button><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-hill" hidden><span>New hill</span> <kbd>Enter</kbd></button><button type="button" id="hud-flip" hidden><span>Ride down</span> <kbd>1</kbd></button><button type="button" id="hud-race" hidden>Summit Drop <kbd>O</kbd></button><button type="button" id="hud-replay">Replay <kbd>2</kbd></button><button type="button" id="hud-camera"><span><i>Camera: </i><span id="hud-view"></span></span> <kbd>V</kbd></button></div>
       <canvas id="minimap" role="button" title="Open the map (K)" aria-label="Mini map. Click or press K for the full map"></canvas>
       <div id="race" hidden><div class="clock"><time></time><span class="gap"></span></div><p></p><ol></ol></div>
+      <div id="tricks" hidden><p></p><strong></strong><i></i></div>
       <canvas id="body-gauge"></canvas>
       <canvas id="dash"></canvas>
       <pre id="telemetry" hidden></pre>
       <div id="credit" hidden>OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors. Land cover: Impact Observatory, Microsoft, Esri. Photos: USGS, Sentinel-2 cloudless by EOX (Copernicus Sentinel data)</div>
       <div id="hint" role="status" hidden></div>
       <div id="crash" hidden></div>
+    </div>
+    <div id="replay" hidden role="group" aria-label="Replay">
+      <div class="r-top"><button type="button" data-r="done">Back to riding <kbd>Esc</kbd></button></div>
+      <div class="r-bar"><button type="button" data-r="play"><span>Pause</span> <kbd>Space</kbd></button><div class="r-line"><input type="range" min="0" max="1" step="any" aria-label="Place in the replay"><div class="marks"></div></div><output></output><button type="button" data-r="pace">Speed: <b></b> <kbd>↓</kbd></button><button type="button" data-r="cam">Camera: <b></b> <kbd>V</kbd></button></div>
     </div>
     <div id="toast" role="status"></div>
     <div id="bigmap" hidden>

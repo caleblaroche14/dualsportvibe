@@ -32,7 +32,9 @@ export interface RiderSetup { parts: Partial<RiderParts>; colours: Partial<Rider
 export const plain = () => ({ parts: {}, colours: {} });
 
 const zero = <T extends object>(t: T) => Object.fromEntries(Object.keys(t).map((k) => [k, 0])) as Choice<T>;
-export const bikeParts = (s: BikeSetup): BikeParts => ({ ...zero(BIKE_PARTS), ...s.parts });
+/** What a bike comes with where that isn't the first choice. */
+const FITTED: Record<string, Partial<BikeParts>> = { drz400s: { screen: 1, luggage: 1 }, crf300l: { luggage: 2 } };
+export const bikeParts = (s: BikeSetup, spec: BikeSpec): BikeParts => ({ ...zero(BIKE_PARTS), ...FITTED[spec.id], ...s.parts });
 export const bikeColours = (spec: BikeSpec, s: BikeSetup): BikeColours => ({ ...spec.colors, ...s.colours });
 /** Road riders start out in a full face helmet and leathers. */
 export const riderParts = (spec: BikeSpec, s: RiderSetup): RiderParts => ({ ...zero(RIDER_PARTS), ...(spec.style === 'road' ? { helmet: 2, top: 2, pants: 3, boots: 1, gloves: 1 } : {}), ...s.parts });
@@ -42,7 +44,7 @@ export function riderColours(spec: BikeSpec, s: RiderSetup): RiderColours {
   return { helmetA: light, helmetB: c.main, lens: 0x1b2a3c, topA: c.main, topB: spec.style === 'road' ? light : c.accent, pantsA: dark, pantsB: c.main, boot: spec.style === 'road' ? 0x15161a : 0xe9e7e0, glove: 0x1b1c20, ...s.colours };
 }
 /** The bike with its chosen paint, for the V1 models and anything else that reads the spec. */
-export const painted = (spec: BikeSpec, s: BikeSetup): BikeSpec => ({ ...spec, colors: bikeColours(spec, s), sound: note(spec, bikeParts(s).exhaust) });
+export const painted = (spec: BikeSpec, s: BikeSetup): BikeSpec => ({ ...spec, colors: bikeColours(spec, s), sound: note(spec, bikeParts(s, spec).exhaust) });
 /** What a different pipe does to the sound. */
 function note(spec: BikeSpec, exhaust: number) { const s = spec.sound, [hz, bark, thump] = [[1, 1, 1], [1.05, 1.25, 1.05], [0.92, 1.05, 1.2], [1.12, 1.5, 1.1], [0.96, 1.15, 1.3]][exhaust] ?? [1, 1, 1]; return { ...s, pipeHz: s.pipeHz * hz, bark: s.bark * bark, thump: s.thump * thump }; }
 

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Dual Sport admin</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%23c9862b' stroke-width='6' stroke-dasharray='4 2.2'/></svg>" />
+    <link rel="stylesheet" href="/src/admin/admin.css" />
+  </head>
+  <body>
+    <header><h1>Dual Sport admin</h1><p id="state" role="status"></p></header>
+    <form id="door" hidden><label>Admin key<input id="key" type="password" autocomplete="current-password" required></label><button class="main">Open</button><p id="why" role="alert"></p></form>
+    <main id="desk" hidden>
+      <section><h2>Riders online</h2><table id="people"><thead><tr><th>Name</th><th>Where</th><th>Online for</th><th><span class="quiet">Actions</span></th></tr></thead><tbody></tbody></table><p id="nobody">Nobody is online.</p>
+        <form id="say"><label>Message everyone<input maxlength="140" required></label><button>Send</button></form></section>
+      <section><h2>Daily challenge</h2>
+        <div id="week" role="group" aria-label="Day"></div>
+        <div class="two"><form id="pick">
+          <label>Course<select id="kind"><option value="usual">The usual</option><option value="new">New random hill</option><option value="seed">Hill by number</option><option value="race">Summit Drop</option></select></label>
+          <label id="way-row">Ridden<select id="way"><option value="down">Down</option><option value="up">Up</option><option value="either">Down and up on alternate days</option></select></label>
+          <label id="seed-row">Hill number<input id="seed" type="number" min="1" max="9999999" step="1"></label>
+          <button class="main">Set for this day</button></form><div id="hill"></div></div>
+        <form id="usual"><label>On every other day<select id="usual-way"><option value="either">A new hill, down and up on alternate days</option><option value="down">A new hill, always down</option><option value="up">A new hill, always up</option><option value="race">Summit Drop</option></select></label><button>Save</button></form></section>
+      <section><h2>Today's times</h2><div id="boards"></div></section>
+      <section><h2>Server</h2><form id="rules"><label>Most riders at once<input id="most" type="number" min="2" max="100" step="1" required></label><label class="tick"><input id="collide" type="checkbox">Bikes hit each other on the test track</label><label class="wide">Welcome message<input id="welcome" maxlength="140" placeholder="None"></label><button>Save</button></form>
+        <h3>Banned</h3><ul id="bans"></ul></section>
+    </main>
+    <div id="said" role="status"></div>
+    <script type="module" src="/src/admin/main.ts"></script>
+  </body>
+</html>

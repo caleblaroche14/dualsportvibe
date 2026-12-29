@@ -62,7 +62,7 @@ export class Rain {
     this.v.copy(cam.position).sub(this.was); this.was.copy(cam.position);
     if (this.v.length() > 6) this.v.set(0, 0, 0);
     this.vel.lerp(this.v.divideScalar(step), 1 - Math.exp(-step * 10));
-    const fall = this.v.set(1.2 + 6 * w.now.wind, -9.5, 0.5 + 2.5 * w.now.wind);
+    const fall = this.v.set(w.wx * (0.8 + 7 * w.now.wind), -9.5, w.wz * (0.8 + 7 * w.now.wind));
     // The box is BOX wide, but each drop's own speed breaks up the repeat, so the total can simply grow.
     u.move.value.addScaledVector(fall, dt); u.clock.value += dt;
     u.streak.value.copy(fall).sub(this.vel).multiplyScalar(-0.026);

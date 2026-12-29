@@ -20,6 +20,8 @@ export const BLEND = {
   roll: 7.5, flick: 2.3, flickFast: 1.35,
   /** Tightest slow turn (rad of bar) and fastest it will spin round (rad/s). */
   bar: 0.55, turn: 1.45,
+  /** Quickest the rider's hands swing the bars (rad/s), and how long they stay put when the front skips off a bump (s). */
+  hands: 3.6, skip: 0.12,
   /** The rider's hold on the bike's lean: stiffness (1/s), and the most they can push (N m). */
   hold: 11, strength: 1500,
   /** How far each tyre can slide sideways before that hold starts to go, and is gone (rad). */
@@ -44,6 +46,11 @@ class BlendRider extends RiderBrain {
   private plan = 0; private planRate = 0;
   private bars = 0;
   private skid = 0;
+  /** Seconds the front wheel has been off the ground, and its share of the last moments spent there (0..1). */
+  private skip = 0;
+  private up = 0;
+  /** The lean's acceleration as the bars follow it, without the jitter. */
+  private rollIn = 0;
   private wait = 0; private backing = false;
   private loads: [number, number] = [900, 1100];
   private raw = neutralInput();
@@ -52,7 +59,7 @@ class BlendRider extends RiderBrain {
 
   override reset() {
     super.reset();
-    this.ask = this.plan = this.planRate = this.bars = this.skid = this.wait = 0; this.backing = false; this.grip = 1; this.flipping = false;
+    this.ask = this.plan = this.planRate = this.bars = this.skid = this.skip = this.up = this.rollIn = this.wait = 0; this.backing = false; this.grip = 1; this.flipping = false;
     this.out.yawTorque = this.out.paddle = 0;
   }
 
@@ -70,7 +77,10 @@ class BlendRider extends RiderBrain {
     const tight = Math.min(Math.tan(F.bar) / spec.wheelbase, F.turn / Math.max(speed, 0.5), (G * Math.tan(most)) / Math.max(speed * speed, 1));
     const turn = this.ask + F.weight * inp.leanX, bend = turn * tight;
     let want = grounded ? Math.atan((v * speed * bend) / G) : clamp(turn, -1, 1) * 0.4;
-    if (front.load <= 0 && grounded) want *= 0.4;
+    // Little turning to be had on the back wheel alone. Built up over time, or every skip off a bump would jerk the bars.
+    this.skip = front.load > 0 ? 0 : this.skip + dt;
+    this.up += ((front.load > 0 ? 0 : 1) - this.up) * (1 - Math.exp(-dt / 0.2));
+    if (grounded) want *= 1 - 0.6 * this.up;
 
     // ---- how well the tyres still hold: past this it is up to the physics
     const slipR = rear.load > 0 && speed > 4 ? Math.atan2(rear.vy, Math.max(speed, 1)) : 0, slipF = front.load > 0 && speed > 4 ? Math.atan2(front.vy, Math.max(Math.abs(front.vx), 1)) : 0;
@@ -111,8 +121,10 @@ class BlendRider extends RiderBrain {
   private steerBars(dt: number, b: Motorcycle, v: number, bend: number, acc: number, high: number, slipR: number, slipF: number) {
     const { spec, wheels: [front] } = b, L = spec.wheelbase, speed = Math.abs(v), flow = smoothstep(3, 8, speed), grounded = !b.airborne;
     let target: number;
-    if (grounded) {
-      const pull = G * Math.tan(clamp(b.lean, -1, 1)) - 0.35 * high * acc, v2 = Math.max(v * v, 4);
+    this.rollIn += (acc - this.rollIn) * (1 - Math.exp(-dt / 0.03));
+    if (this.skip > 0 && this.skip < BLEND.skip && speed > 4) target = this.bars;
+    else if (grounded) {
+      const pull = G * Math.tan(clamp(b.lean, -1, 1)) - 0.35 * high * this.rollIn, v2 = Math.max(v * v, 4);
       this.spin = flow * (pull / Math.max(speed, 2)) + (1 - flow) * bend * v;
       target = (1 - flow) * Math.atan(L * bend) + flow * Math.atan((L * pull) / v2)
         + clamp(0.12 * (this.spin + b.omega.y), -0.25, 0.25) * smoothstep(1.5, 5, speed)
@@ -122,7 +134,8 @@ class BlendRider extends RiderBrain {
     } else target = clamp(Math.atan2(-b.vel.x * b.heading.z + b.vel.z * b.heading.x, Math.max(v, 3)), -0.4, 0.4) + this.ask * 0.1;
     target = clamp(target, -spec.maxSteer * 0.92, spec.maxSteer * 0.92);
     const was = this.bars;
-    this.bars += (target - was) * (1 - Math.exp(-dt * 50));
+    const reach = BLEND.hands * dt;
+    this.bars += clamp((target - was) * (1 - Math.exp(-dt * 50)), -reach, reach);
     this.steerTarget = this.bars;
     // Strong but not endless arms.
     this.out.steerTorque = clamp(1500 * (this.bars - b.steer) + 48 * ((this.bars - was) / dt - b.steerRate) - b.barLoad, -200, 200);

@@ -36,17 +36,26 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/world/mountain.ts` | The mountain trail. `PEAK` sets its height and spread, `SIDES` how the trail zigzags down each side, `GRADE` how steep it may get, `SPRINGS` where streams start. Fords appear wherever a stream meets the trail. Change the number in `MOUNTAIN` in `src/editor/storage.ts` when you reshape it |
 | `src/world/trees.ts` | The tree kinds (`SPECIES`), grown in code, and `Forest`, which draws them. Add a kind to `SPECIES`, then plant it in `pick` in `mountain.ts` |
 | `src/world/grass.ts`, `birds.ts` | Undergrowth that follows the rider, and the flocks overhead |
+| `src/world/life/` | Animals and undergrowth, in Graphics V2 and later. `undergrowth.ts` decides what grows where (`ROOM`, `odds`), `herds.ts` who lives where and how close you can get (`BANDS`), `load.ts` unpacks `life.bin`. `npm run life` grows that file again (`tools/growLife.mjs`) |
 | `src/graphics/` | Graphics V2, next to V1's original look. J or the menu swaps them live. V2 only adds to materials while it's on (`enhance` and `twoLooks` in `materials.ts`), so V1's shaders stay as they were. `settings.ts` holds the sliders and what each level means, `weather.ts` how the weather changes (`WEATHER.now`, with `gSkies` and `gWet` in the shaders), `rain.ts` the drops, splashes and lightning, `glsl.ts` the sky, clouds and haze everything shares, `bake.ts` the ground textures (drawn on the graphics card at start), `post.ts` contact shading, glow and the last frame that water mirrors, `water.ts` V2's water, `world.ts` ties it together |
+| `src/graphics/v4/` | Graphics V4, the default: `trees.ts` unpacks the grown trees and photographs each from eight sides at start-up, `forest.ts` draws whole trees nearby and those pictures further off (and for shadows), `steady.ts` lowers sharpness a little when frames run late. `npm run trees` grows the trees again (`tools/growTrees.mjs`; it uses macOS's `sips`). |
 | `src/audio/space.ts` | Where every sound is around your head (`Ears` is the camera, `Spot` is one placed sound), for headphones or speakers |
 | `src/audio/bodyAudio.ts` | The rider's body in a crash: slams, helmet knocks, breaking bones, popping joints and sliding, from what `InjuryLog` says happened |
 | `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
 | `src/world/water.ts` | Moving water for streams and the lake |
 | `src/garage/setup.ts`, `src/ui/garage.ts` | Every part, piece of gear and colour, and the screen that picks them. I or the menu opens it |
-| `src/render/bike2.ts`, `bikeParts.ts`, `rider2.ts`, `kit.ts` | The V2 models. `kit.ts` bakes many shapes into one mesh so detail stays cheap. V1's are `bikeModel.ts` and `riderModel.ts`; `models.ts` picks |
+| `src/render/bike2.ts`, `drz.ts`, `crf.ts`, `lettering.ts`, `bikeParts.ts`, `rider2.ts`, `kit.ts` | The V2 models. `drz.ts` and `crf.ts` are the DR-Z400S and the CRF300L, built from photos of real ones. `kit.ts` bakes many shapes into one mesh so detail stays cheap. V1's are `bikeModel.ts` and `riderModel.ts`; `models.ts` picks |
 | `src/traffic/` | Cars on paved roads |
 | `src/race/` | Races and the daily challenge: `daily.ts` says what today's is, `course.ts` plans the course and jumps, `run.ts` times it, `board.ts` is the leader board, `view.ts` draws the gates and signs |
+| `src/replay/` | `tape.ts` records the last 8 minutes of riding, `replay.ts` and `shots.ts` play it back with cameras and slow motion, `ghost.ts` and `ghosts.ts` squeeze a run down and keep it (in the browser, through `src/store.ts`), `ghostView.ts` draws it |
+| `src/tricks/` | Trick scoring (`PAY`, `HOLD`) and its display |
+| `src/physics/damage.ts` | What crashes break and what that does (`WRECK`, `WORST`). Only knocks that are part of a crash count |
+| `src/graphics/time.ts`, `src/render/headlight.ts` | Day, dusk and night, and the bike's light |
+| `src/audio/music.ts`, `music/` | The player's own songs, and songs that ship with the game |
 | `src/net/group.ts`, `src/render/riders.ts` | Riding together, in the browser |
-| `server/` | Riding together, on the laptop: `host.ts` (the command), `ride.ts` (passes riders along), `races.ts` (the shared board), `pi-setup.sh` |
+| `server/` | Riding together, on the laptop or a server: `host.ts` (the command), `ride.ts` (passes riders along), `races.ts` (the shared board), `admin.ts` (settings, daily challenge, bans), `deploy.ts` and `setup.sh` (put it on a server), `pi-setup.sh` |
+| `src/net/rooms.ts`, `src/net/crowd.ts` | Who can see whom on an open server, and riders as things to run into |
+| `admin.html`, `src/admin/` | The admin page |
 | `src/roads/` | Real places: OpenStreetMap roads, elevation tiles, and the builder that turns them into terrain |
 | `src/render/` | Bike and rider models, cameras (add a view to `VIEWS` in `cameras.ts`), dust and tyre tracks |
 | `src/audio/`, `public/engine-worklet.js` | Synthesised engine, wind, tyre and impact sound |
@@ -72,14 +81,42 @@ npm run host -- --pi pi@raspberrypi.local
 For friends outside your home, forward TCP port 8080 on your router to the Pi and add `--address your.public.address:8080`
 so the printed link is right. Other options: `--port`, and `--code` to keep the same link each time.
 
+- Today's times and the fastest rider's ghost are kept in `server/data/` on the machine running `npm run host`.
 - The link holds the ride code, and anyone with it can join. The connection is plain http, not encrypted.
 - Riders can't hit each other. Traffic and the terrain editor are off while riding together, and the host picks the world.
+
+## Your own server
+
+The full guide, from buying a server to undoing an update, is in [docs/server.md](docs/server.md).
+
+An always-on server that anyone can open and ride on, with no link codes and no host. You need a fresh Ubuntu 22.04 or later (or Debian 12 or later) server
+with 1 GB of memory that you can log in to with ssh, with ports 80 and 443 open. From this folder:
+
+```bash
+npm run deploy -- root@203.0.113.7
+```
+
+Use your server's own address. Run `npm run deploy` again to update it; it remembers the server. Riders reconnect by themselves, and times, ghosts and settings are kept.
+For https, point a domain name at the server and add it once: `npm run deploy -- --domain ride.example.com`.
+
+```bash
+npm run admin
+```
+
+opens the admin page through ssh, so it's safe without https. With https it is also at `/admin`, and asks for the key in `/var/lib/dualsport/admin.key`.
+
+- To try all of it on this computer: `npm run serve`, then http://localhost:8080. The admin link is printed.
+- Riders see whoever is in the same place: the test track (bikes hit each other), the daily challenge (they don't), any other map, and on real roads anyone within 4 km.
+- Ground you've reshaped yourself is yours alone. Cars are only there while nobody else is.
+- The daily challenge changes at midnight in the time zone of the computer that deployed it.
+- Each player's own game works out crashes and times, so a determined cheat can post a false time. Remove it on the admin page.
+- On the server: the game is in `/opt/dualsport`, what it keeps is in `/var/lib/dualsport`, and `journalctl -u dualsport` shows its log.
 
 ## Menu and daily challenge
 
 `src/ui/menu.ts` is both the title screen and the pause menu, styled in `src/ui/menu.css`; `src/ui/focus.ts` moves round it with arrow keys or
-a controller. The tiles' pictures in `src/ui/shots/` were taken in the game. What the daily challenge is comes from one object, `CHALLENGE` in
-`src/race/daily.ts`: a hill (down or up, a new one every day unless given a seed) or Summit Drop. An admin panel only has to set that.
+a controller. The tiles' pictures in `src/ui/shots/` were taken in the game. What the daily challenge is comes from the server's admin page when online, and otherwise from `CHALLENGE` in
+`src/race/challenge.ts`: a short hill (`down`, `up`, or `either` for a downhill run one day and a climb the next; a new one every day unless given a seed) or Summit Drop.
 
 ## Summit Drop
 
@@ -90,7 +127,7 @@ together, the laptop keeps them in `server/data/races.json`. Times come from eac
 ## Garage
 
 To add a part, add its name to `BIKE_PARTS` or `RIDER_PARTS` in `src/garage/setup.ts` and draw it in `bike2.ts` or
-`rider2.ts`. Parts never change the physics; the exhaust changes the sound.
+`rider2.ts` (the dirt bikes have their own in `drz.ts` and `crf.ts`). `FITTED` in `setup.ts` says what a bike comes with where that isn't the first choice. Parts never change the physics; the exhaust changes the sound.
 
 ## How the physics works
 
@@ -135,14 +172,32 @@ The game opens by asking where to ride (or skip to a demo). Pick a place there o
 
 Vermont and New Hampshire also publish the legal class of every road. `classes.ts` asks the state's own map service (VTrans, NHDOT)
 which are Class 4, Class VI or legal trails, matches them to the OSM roads, and adds the ones OSM lacks. If a state's
-service is down the place still loads, without classes. The "Vermont trail" button is Eagle Ledge Trail near Worcester, VT (`VERMONT` in `src/ui/menu.ts`).
+service is down the place still loads, without classes. The menu offers two places to start: Eagle Ledge Trail near Worcester, VT (`VERMONT` in `src/ui/menu.ts`) and West Hill Road in Montgomery, VT (`PLACES`).
+
+### Wild land
+The land has two versions. **Wild** is the default; Settings > Land switches to **Original**. Shared rides always use Wild, so everyone has the
+same ground. `src/world/rough.ts` holds what the mountain and the real roads share: `roughen` (lumps, washed-out edges, gullies, stones),
+`hollow` (puddles and ponds) and `woodAt` (glades, thickets, old groves). Everything is worked out from the place itself, so it's the same every time.
+- Real roads: `springs` in `src/roads/build.ts` finds small streams the map leaves out by following the slopes, and `fords` dips trails to meet them.
+- The mountain: `WILD_SPRINGS` adds streams. Summit Drop, and the ground, stones and boulders of the random hills, are the same in both versions, so times still compare.
+- Your own edits to the mountain are saved separately for each version.
+
+### Wind
+Settings > Wind picks calm, breeze, windy or gale, or leaves it to the weather. The wind has a speed in m/s and a direction, veers slowly and comes in gusts
+(`src/graphics/weather.ts`). `WIND` and `SWAY` in `src/graphics/glsl.ts` bend trees, leaves and grass; rain, dust and clouds go the same way.
 
 ### Mud and puddles
+
+Tyres dig up the ground for real in Graphics V2 and later. Wherever a wheel goes, `src/world/dig.ts` lays a 2 m tile of 3 cm cells over the coarse land and keeps how high the soil is in each: what's scraped
+out of a rut is heaped beside it, and steep sides slide. The newest 250 tiles are kept (96 on phones). `src/render/spray.ts` throws the soil, dust and water, and what each kind of ground does is in its `SOIL` table.
+Splashes are spheres added up into one smooth surface by `src/graphics/fluid.ts`. None of it changes grip. The one effect on the ride is that a tyre spinning on the spot sinks into its own hole (`MIRE.hole` in `src/physics/mud.ts`).
 
 Unpaved legal trails and Class 4 / VI roads are mostly firm. `Region.muddy()` in `build.ts` softens random stretches, dips and level spots and digs
 hollows there; plain OSM tracks get less of it. `src/physics/mud.ts` (`MIRE`) sinks the wheels, ploughs, takes grip and flings mud. `src/world/mire.ts` keeps
 the water level in each hollow and where wheels have churned the ground. `src/world/puddles.ts` draws the water, `effects.ts` the ruts.
 Rain comes from Graphics V2's weather, so puddles only fill with V2 graphics on.
+About one puddle in a hundred is a deep pond, always on a trail, that holds water even in dry weather (`DEEP` in `src/world/mire.ts`). Water drags on each wheel, more with depth and
+with the square of speed (`FORD` in `src/physics/mud.ts`): ride in slowly and you get through, hit it fast and it can throw you over the bars.
 
 Width, surface and class come from OSM tags, with defaults in `CLASS` and `surfaceOf`. The ground is a
 heightfield, so tunnels are left out and a bridge over another road becomes a level crossing.
@@ -150,6 +205,10 @@ heightfield, so tunnels are left out and a bridge over another road becomes a le
 Place search uses Nominatim and the picker shows openstreetmap.org tiles. These are free shared services with
 usage limits: fine for personal use, but host your own or use a paid provider before launching publicly.
 Map data is © OpenStreetMap contributors (ODbL), and that credit has to stay visible.
+
+V4's trees are grown with [EZ-Tree](https://github.com/dgreenheck/ez-tree) (MIT), including its bark and leaf pictures, and slimmed with [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT). Neither library ships with the game, only what they made.
+
+The animals come from [threejs-procedural-animals](https://github.com/majidmanzarpour/threejs-procedural-animals) (MIT), the boulders from [SeedRock](https://github.com/reed-soul/SeedRock) (MIT), the ferns, leafy plants and fallen logs from [jungle-trail](https://github.com/StarKnightt/jungle-trail) (MIT), and the flowers, mushrooms and stumps from [low-poly-asset-packs](https://github.com/flo-bit/low-poly-asset-packs) (CC0). Those don't ship either.
 
 ## Crashes
 

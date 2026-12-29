@@ -139,6 +139,19 @@ export class Kit {
   panel(top: P3[], bottom: P3[], bulge: number, paint: Paint, o: { t?: number; nu?: number; nv?: number; tight?: number } = {}) { const S = face(top, bottom, bulge, o.tight); return this.sheet(S, o.nu ?? 22, o.nv ?? 8, S.side * (o.t ?? 0.004), paint); }
   /** A sticker on a panel: `cut` says which part of the panel (0 to 1 both ways) it covers. */
   decal(S: Face, cut: (u: number, v: number) => [number, number], paint: Paint, lift = 0.0016, nu = 16, nv = 5) { return this.sheet((u, v) => { const p = S(...cut(u, v)); p.z += S.side * lift; return p; }, nu, nv, S.side * 0.001, paint); }
+  /** Flat artwork laid on a surface: any outline in the surface's own u and v, seen from the `out` side. Cut fine enough to follow the curve. */
+  sticker(S: (u: number, v: number) => THREE.Vector3, outline: [number, number][], f: Finish, out: P3, lift = 0.0016, max = 0.09) {
+    const pts = outline.map(([u, v]) => new THREE.Vector2(u, v)), seen = new Map<string, number>(), o = of(out), a = V(), b = V(), e = 0.004, limit = max / Math.max(0.5, this.q);
+    const put = (p: THREE.Vector2) => { const key = `${p.x.toFixed(5)},${p.y.toFixed(5)}`; let i = seen.get(key); if (i === undefined) { a.subVectors(S(p.x + e, p.y), S(p.x - e, p.y)); b.subVectors(S(p.x, p.y + e), S(p.x, p.y - e)); const n = a.clone().cross(b).normalize(); if (n.dot(o) < 0) n.negate(); seen.set(key, (i = this.put(S(p.x, p.y).addScaledVector(n, lift), n, f))); } return i; };
+    const at = (i: number) => V(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]), nor = (i: number) => V(this.nor[i * 3], this.nor[i * 3 + 1], this.nor[i * 3 + 2]);
+    const cut = (p: THREE.Vector2, q: THREE.Vector2, r: THREE.Vector2, deep: number) => {
+      const l = [p.distanceTo(q), q.distanceTo(r), r.distanceTo(p)], m = Math.max(...l);
+      if (m > limit && deep < 10) { const i = l.indexOf(m), [x, y, z] = [[p, q, r], [q, r, p], [r, p, q]][i], h = x.clone().add(y).multiplyScalar(0.5); cut(x, h, z, deep + 1); cut(h, y, z, deep + 1); return; }
+      const [i, j, k] = [put(p), put(q), put(r)], A = at(i); if (at(j).sub(A).cross(at(k).sub(A)).dot(nor(i)) > 0) this.idx.push(i, j, k); else this.idx.push(i, k, j);
+    };
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts, [])) cut(pts[i], pts[j], pts[k], 0);
+    return this;
+  }
   /** Rounded block. */
   box(at: P3, size: P3, f: Finish, bevel = 0.008, rot: P3 = [0, 0, 0]) {
     const [w, h, d] = size, b = Math.min(bevel, w / 2.2, h / 2.2, d / 2.2), s = new THREE.Shape(); if (b < 0.0015) return this.geo(new THREE.BoxGeometry(w, h, d), f, at, rot);

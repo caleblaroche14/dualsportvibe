@@ -2,7 +2,7 @@ import { approach, clamp } from '../physics/math';
 import { Notches } from './notches';
 import { neutralInput, type RiderInput } from '../physics/rider';
 
-export type Action = 'shiftUp' | 'shiftDown' | 'remount' | 'restart' | 'camera' | 'editor' | 'bike' | 'menu' | 'mute' | 'tune' | 'units' | 'pickUp' | 'mode' | 'starter' | 'auto' | 'telemetry' | 'neutral' | 'map' | 'look' | 'race' | 'garage' | 'newHill' | 'flip';
+export type Action = 'shiftUp' | 'shiftDown' | 'remount' | 'restart' | 'camera' | 'editor' | 'bike' | 'menu' | 'mute' | 'tune' | 'units' | 'pickUp' | 'mode' | 'starter' | 'auto' | 'telemetry' | 'neutral' | 'map' | 'look' | 'race' | 'garage' | 'newHill' | 'flip' | 'replay' | 'night' | 'song';
 
 /** A controller button, as menus see it. */
 export type Press = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'menu' | 'prev' | 'next';
@@ -16,9 +16,9 @@ export const KEYS = {
 };
 const ACTIONS: Record<string, Action> = {
   KeyE: 'shiftUp', KeyQ: 'shiftDown', KeyR: 'remount', Backspace: 'restart', KeyV: 'camera', Tab: 'editor', KeyB: 'bike',
-  Escape: 'menu', KeyP: 'menu', KeyM: 'mute', KeyG: 'tune', KeyU: 'units', KeyX: 'starter', KeyT: 'auto', KeyL: 'telemetry', KeyN: 'neutral', KeyY: 'pickUp', KeyH: 'mode', KeyK: 'map', KeyJ: 'look', KeyO: 'race', KeyI: 'garage', Enter: 'newHill', Digit1: 'flip',
+  Escape: 'menu', KeyP: 'menu', KeyM: 'mute', KeyG: 'tune', KeyU: 'units', KeyX: 'starter', KeyT: 'auto', KeyL: 'telemetry', KeyN: 'neutral', KeyY: 'pickUp', KeyH: 'mode', KeyK: 'map', KeyJ: 'look', KeyO: 'race', KeyI: 'garage', Enter: 'newHill', Digit1: 'flip', Digit2: 'replay', Digit3: 'night', Digit4: 'song',
 };
-const PAD_ACTIONS: [number, Action][] = [[1, 'shiftUp'], [2, 'shiftDown'], [3, 'remount'], [8, 'restart'], [9, 'menu'], [11, 'camera']];
+const PAD_ACTIONS: [number, Action][] = [[1, 'shiftUp'], [2, 'shiftDown'], [3, 'remount'], [8, 'restart'], [9, 'menu'], [11, 'camera'], [12, 'night'], [13, 'replay'], [15, 'song']];
 
 /** Keyboard + gamepad to smoothed rider intent. */
 export class Input {

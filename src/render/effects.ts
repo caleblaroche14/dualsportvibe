@@ -1,12 +1,32 @@
 import * as THREE from 'three';
 import { enhance, twoLooks } from '../graphics/materials';
 import type { Motorcycle, Wheel } from '../physics/motorcycle';
+import type { Terrain } from '../world/terrain';
 import type { World } from '../physics/world';
+import { FLUID } from '../graphics/fluid';
+import { GFX } from '../graphics/settings';
+import { Spray } from './spray';
+import { TIME } from '../graphics/time';
 
 const MAX = 900;
 const SPRAY = [0.72, 0.8, 0.83] as const, MURK = [0.19, 0.135, 0.088] as const, MUCK = [0.1, 0.062, 0.035] as const;
-/** Roost, dust and tyre tracks. */
+/** What the tyres throw up and leave behind: dug ground and lit soil and water in Graphics V2 and later, simple dots and stripes in V1. */
 export class Effects {
+  readonly group = new THREE.Group();
+  private old: Simple; private rich?: Spray;
+  constructor(private t: Terrain) { this.old = new Simple(t); this.group.add(this.old.group); }
+  update(b: Motorcycle, dt: number, viewportH: number) {
+    if (!GFX.on) return this.old.update(b, dt, viewportH);
+    if (!this.rich) this.group.add((this.rich = new Spray(this.t)).group);
+    this.rich.update(b, dt);
+  }
+  /** Every frame, riding or not. */
+  look(eye: THREE.Vector3) { this.old.group.visible = !GFX.on; if (this.rich) { this.rich.group.visible = GFX.on; if (GFX.on) this.rich.look(eye); else FLUID.count = 0; } }
+  clearTracks() { this.old.clearTracks(); this.rich?.clear(); }
+}
+
+/** Graphics V1's roost, dust and tyre tracks. */
+class Simple {
   readonly group = new THREE.Group();
   private pos = new Float32Array(MAX * 3);
   private vel = new Float32Array(MAX * 3);
@@ -53,7 +73,7 @@ export class Effects {
 
   update(b: Motorcycle, dt: number, viewportH: number) {
     (this.points.material as THREE.ShaderMaterial).uniforms.h.value = viewportH;
-    const r = Math.random; this.dim = 1 - 0.55 * (this.world.mire?.wet ?? 0);
+    const r = Math.random; this.dim = (1 - 0.55 * (this.world.mire?.wet ?? 0)) * (1 - 0.93 * Math.min(1, TIME.now * 1.25));
     b.wheels.forEach((w: Wheel, idx) => {
       const spd = Math.hypot(w.vx, w.vy);
       const slide = w.load > 0 ? Math.hypot(w.omega * w.spec.radius - w.vx, w.vy) : 0;
@@ -176,7 +196,7 @@ class Track {
       vertexShader: 'attribute float alpha; varying float a; void main(){ a = alpha; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader: 'varying float a; void main(){ gl_FragColor = vec4(.09,.055,.03, a); }',
     }));
-    twoLooks(this.mesh.material as THREE.ShaderMaterial, () => ({ fragmentShader: 'varying float a; void main(){ gl_FragColor = vec4(.022,.014,.009, a*1.15);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' }));
+    twoLooks(this.mesh.material as THREE.ShaderMaterial, () => ({ fragmentShader: 'varying float a; uniform float gNight; void main(){ gl_FragColor = vec4(vec3(.022,.014,.009)*(1.-.9*gNight), a*1.15);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
   }

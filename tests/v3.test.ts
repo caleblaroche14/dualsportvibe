@@ -52,3 +52,21 @@ it.each([0, 1, 2])('bike %i: the one brake works both wheels, and stops far shor
   const stop = (keys: Keys) => { const { b, run, go } = sim(k); go(16); const x = b.pos.x; let front = 0, rear = 0; run(1.5, keys, () => { front -= b.wheels[0].fx; rear -= b.wheels[1].fx; }); expect(b.crashed).toBe(''); return { far: b.pos.x - x, front, rear, v: b.forwardSpeed }; };
   const s = stop({ s: 1 }), space = stop({ space: 1 }); expect(s.front).toBeGreaterThan(0); expect(s.rear).toBeGreaterThan(s.front * 0.08); expect(s.v).toBeLessThan(space.v - 3);
 });
+describe('steady bars', () => {
+  /** Swings of the bars past 5 degrees, and the quickest they moved (deg/s), over some seconds of holding a turn. */
+  const watch = (w: ReturnType<typeof fnWorld>, v: number, brake: boolean) => {
+    const { b, run, go } = sim(0, w); go(v); run(0.5, { w: 0.3 });
+    let far = b.steer * DEG, way = 0, swings = 0, rate = 0;
+    const look = () => {
+      const s = b.steer * DEG; if (b.speed > 1) rate = Math.max(rate, Math.abs(b.steerRate * DEG));
+      if ((s - far) * way > 0) far = s; else if (Math.abs(s - far) > 5) { if (way) swings++; way = Math.sign(s - far); far = s; }
+    };
+    run(brake ? 1 : 4, { d: 1, w: 0.3 }, look); if (brake) run(2, { d: 1, s: 1 }, look);
+    expect(b.crashed).toBe(''); return { swings, rate };
+  };
+  it.each([9, 11, 15])('braking in a turn from %i m/s does not whip them', (v) => { expect(watch(fnWorld(() => 0, 1), v, true).rate).toBeLessThan(300); });
+  it.each([13, 20])('small bumps in a turn at %i m/s do not shake them', (v) => {
+    const bumps = fnWorld((x, z) => 0.03 * (Math.sin(x * 1.7 + Math.sin(z * 0.9)) + Math.sin(z * 2.1 + 1) + 0.6 * Math.sin((x + z) * 3.3)), 1);
+    expect(watch(bumps, v, false).swings).toBeLessThan(18);
+  });
+});

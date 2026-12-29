@@ -18,9 +18,9 @@ const tx = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequ
 };
 
 /** 'current' = edits to the demo track, 'region' = the last real place and the player's changes to it ('place' is how older versions kept it). */
-type Key = 'current' | 'region' | typeof MOUNTAIN;
+type Key = 'current' | 'region' | typeof MOUNTAIN | typeof WILD_MOUNTAIN;
 /** Edits to the mountain loop. Change the number whenever the map's own shape changes, so old edits aren't laid over a new road. */
-export const MOUNTAIN = 'mountain-2';
+export const MOUNTAIN = 'mountain-2', WILD_MOUNTAIN = 'mountain-wild-1';
 interface Saved { n: number; heights: Float32Array; surfaces: Uint8Array }
 export const saveTerrain = (t: Terrain, key: Key = 'current') => tx('readwrite', (s) => s.put({ n: t.n, heights: t.heights, surfaces: t.surfaces } satisfies Saved, key));
 export interface SavedPlace { req: PlaceRequest; edits: Edit[] }

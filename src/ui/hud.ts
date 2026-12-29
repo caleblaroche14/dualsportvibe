@@ -27,10 +27,13 @@ export class Hud {
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), ms);
   }
+  private hurt = '';
+  /** What crashing has broken. */
+  damage(list: string[]) { const s = list.join(', '); if (s === this.hurt) return; this.hurt = s; document.getElementById('broken')!.textContent = s; }
   toggleTelemetry() { this.tele.hidden = !this.tele.hidden; }
 
   setStatus(bike: string, auto: boolean) {
-    this.status.innerHTML = `<b></b><span></span><span id="where"></span>`;
+    this.status.innerHTML = `<b></b><span></span><span id="where"></span><span id="broken" role="status"></span>`; this.hurt = '';
     this.where = '';
     this.status.children[0].textContent = bike;
     this.status.children[1].textContent = auto ? 'Auto shift' : '';

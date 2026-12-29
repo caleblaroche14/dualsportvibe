@@ -3,7 +3,7 @@ import { readWhere, sameWhere } from '../src/net/group';
 import { buildHill, FOOT, planHill } from '../src/world/hillclimb';
 import { Terrain } from '../src/world/terrain';
 
-const SEEDS = [1, 2, 3, 7, 42, 99, 500, 1234, 70664, 901234], t = new Terrain();
+const SEEDS = [1, 2, 3, 7, 42, 99, 500, 1234, 70664, 901234, 1000001, 1070664, 1901234], t = new Terrain();
 describe('random hills', () => {
   it('differ from one another, and the same number is always the same hill', () => {
     const all = Array.from({ length: 60 }, (_, i) => planHill(i * 17 + 1));

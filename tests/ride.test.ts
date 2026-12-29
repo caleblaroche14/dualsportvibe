@@ -5,13 +5,16 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { Races, raceDesk } from '../server/races';
 import { rideServer } from '../server/ride';
+import { parcels } from '../src/replay/ghosts';
+import type { Ghost } from '../src/replay/ghost';
 import { pack, Peer, readLink, readWhere, unpack } from '../src/net/group';
 import { rig } from './helpers';
 
-const dist = mkdtempSync(join(tmpdir(), 'ride-')); writeFileSync(join(dist, 'index.html'), '<p>game</p>'); writeFileSync(`${dist}-secret`, 'no');
+const dist = mkdtempSync(join(tmpdir(), 'ride-')); writeFileSync(join(dist, 'index.html'), '<p>game</p>'); writeFileSync(`${dist}-secret`, 'no'); writeFileSync(join(dist, 'song.mp3'), '0123456789');
 let s: ReturnType<typeof rideServer>, port = 0;
-beforeAll(async () => { s = rideServer({ dist, code: 'goodcode', hostKey: 'hostkey', most: 3, links: () => ['http://pi:8080/#ride=goodcode'] }); await new Promise<void>((r) => s.server.listen(0, '127.0.0.1', r)); port = (s.server.address() as AddressInfo).port; });
+beforeAll(async () => { s = rideServer({ dist, code: 'goodcode', hostKey: 'hostkey', most: 3, links: () => ['http://pi:8080/#ride=goodcode'], extra: raceDesk(new Races(join(dist, 'races', 'races.json'))) }); await new Promise<void>((r) => s.server.listen(0, '127.0.0.1', r)); port = (s.server.address() as AddressInfo).port; });
 afterAll(() => s.stop());
 
 async function rider(name: string, o: object = {}) {
@@ -65,4 +68,18 @@ it("shows everyone each other's bike and gear, including those who come later", 
   const look = { bike: { parts: { exhaust: 2 }, colours: { main: 255 } }, rider: { parts: {}, colours: {} } }, a = await rider('Cat'); await a.find('hi'); a.ws.send(JSON.stringify({ t: 'look', look }));
   await a.until(() => [...s.riders.values()].find((r) => r.name === 'Cat')?.look); const b = await rider('Dan'), hi = await b.find('hi'); expect(hi.people.find((p: any) => p.name === 'Cat').look).toEqual(look);
   b.ws.send(JSON.stringify({ t: 'look', look: { junk: 'x'.repeat(3000) } })); b.ws.send(JSON.stringify({ t: 'look', look })); expect((await a.find('look')).look).toEqual(look); a.ws.close(); b.ws.close(); await a.until(() => a.shut && b.shut);
+}, 15000);
+
+it('serves songs a piece at a time, as players ask for them', async () => {
+  const part = (range: string) => new Promise<{ code: number; body: string; type?: string; range?: string }>((ok) => request({ port, path: '/song.mp3', headers: { range } }, (r) => { let b = ''; r.on('data', (d) => (b += d)).on('end', () => ok({ code: r.statusCode!, body: b, type: r.headers['content-type'], range: r.headers['content-range'] })); }).end());
+  expect(await part('bytes=2-4')).toEqual({ code: 206, body: '234', type: 'audio/mpeg', range: 'bytes 2-4/10' }); expect((await part('bytes=7-')).body).toBe('789'); expect((await part('bytes=-2')).body).toBe('89'); expect((await part('bytes=0-99')).body).toBe('0123456789'); expect((await part('bytes=50-')).code).toBe(416); expect((await raw('/song.mp3')).body).toBe('0123456789');
 });
+it("hands round the day's fastest rider's ghost, and nobody else's", async () => {
+  const course = 'hill-x', data = 'QUJD'.repeat(45000), ghost = (time: number) => ({ v: 1, course, name: 'whoever', time, bike: 0, look: { bike: {}, rider: {} }, data }) as unknown as Ghost;
+  const a = await rider('Fay'), b = await rider('Gus'); await a.find('hi'); await b.find('hi');
+  const send = (r: typeof a, m: object) => r.ws.send(JSON.stringify(m)), post = async (r: typeof a, time: number) => { const all = parcels(ghost(time)); for (let k = 0; k < all.length; k++) { if (k % 8 === 7) await new Promise((q) => setTimeout(q, 200)); send(r, all[k]); } }, ran = (r: typeof a, time: number) => send(r, { t: 'race', course, time, bike: 0, mode: 'v3', splits: [10, 20] });
+  ran(a, 100); await b.find('board'); await post(a, 100); expect((await b.find('ghostnew')).course).toBe(course);
+  ran(b, 120); await b.until(() => b.got.filter((m) => m.t === 'board').length === 2); await post(b, 120); await post(b, 90); // slower, then a made-up time
+  send(b, { t: 'ghostfor', course }); const g = (await b.find('ghost')).ghost; expect(g.name).toBe('Fay'); expect(g.time).toBe(100); expect(g.data).toBe(data); expect(b.got.filter((m) => m.t === 'ghostnew')).toHaveLength(1);
+  a.ws.close(); b.ws.close(); await a.until(() => a.shut && b.shut);
+}, 15000);

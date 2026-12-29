@@ -24,7 +24,7 @@ kbd { font: 600 0.85em var(--face); display: inline-block; min-width: 1.7em; tex
 #quick { position: absolute; top: 112px; left: 22px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
 #quick button { pointer-events: auto; display: flex; flex-direction: row-reverse; align-items: center; gap: 9px; padding: 1px 4px 1px 0; font-size: 17px; font-weight: 600; background: none; border: 0; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9), 0 0 8px rgb(0 0 0 / 0.55); }
 #quick kbd, #m-keys kbd, .mapkeys kbd { background: var(--ink); color: var(--black); border: 0; border-radius: 2px; font-weight: 700; text-shadow: none; box-shadow: 0 1px 3px rgb(0 0 0 / 0.5); }
-#quick button:hover { color: var(--hot); }
+#quick i { font-style: normal; } #quick button:hover { color: var(--hot); }
 #minimap { position: absolute; top: 18px; right: 18px; width: 184px; height: 184px; border-radius: 50%; cursor: pointer; pointer-events: auto; }
 #hud.down #minimap { top: auto; right: auto; left: 18px; bottom: 14px; }
 #bigmap { position: fixed; inset: 0; }
@@ -51,13 +51,29 @@ kbd { font: 600 0.85em var(--face); display: inline-block; min-width: 1.7em; tex
 .hurt li.l1 b { color: var(--l1); } .hurt li.l2 b { color: var(--l2); } .hurt li.l3 b { color: #f58a55; } .hurt li.l4 b { color: #ff7a6b; } .hurt li.l5 b { color: #ff77aa; }
 #hint { position: absolute; left: 0; right: 0; bottom: 230px; text-align: center; font-size: 24px; font-weight: 600; }
 #toast { position: fixed; top: 15%; left: 50%; transform: translateX(-50%); font-size: 26px; font-weight: 600; text-shadow: 0 1px 4px rgb(0 0 0 / 0.6); opacity: 0; transition: opacity 0.25s; pointer-events: none; white-space: nowrap; }
-#toast.show { opacity: 1; } .racing #toast { top: 36%; }
+#toast.show { opacity: 1; } body:has(#menu:not([hidden])) #toast { z-index: 4; top: auto; bottom: 74px; padding: 6px 16px; background: rgb(15 14 12 / 0.9); } .racing #toast { top: 36%; }
 #race { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: min(360px, calc(100% - 470px)); min-width: 270px; background: rgb(20 18 14 / 0.66); border-radius: 2px; padding: 8px 14px 10px; text-shadow: none; font-size: 16px; }
 #race .clock { display: flex; align-items: baseline; justify-content: center; gap: 12px; font-size: 32px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; } #race .gap { font-size: 21px; color: #ff8a78; } #race .gap.up { color: #8fdc8f; }
 #race p { margin: 2px 0 4px; text-align: center; color: var(--dim); font-size: 14px; } #race ol { list-style: none; margin: 0; padding: 0; }
 #race li { display: grid; grid-template-columns: 1.4em 1fr auto auto; gap: 10px; font-variant-numeric: tabular-nums; } #race li span:nth-child(3) { color: var(--dim); font-size: 14px; } #race li.me { color: var(--hot); font-weight: 700; } #race li.none { display: block; text-align: center; }
 #race li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone #race { top: var(--t); min-width: 190px; width: 210px; font-size: 13px; padding: 5px 9px; } .phone #race .clock { font-size: 22px; } .phone #race .gap { font-size: 15px; } .phone #race p, .phone #race li:nth-child(n+4):not(.me), .phone #race li span:nth-child(3) { display: none; } .phone #race li { grid-template-columns: 1.2em 1fr auto; }
+.phone #race { top: var(--t); min-width: 190px; width: 210px; font-size: 13px; padding: 5px 9px; } .phone #race .clock { font-size: 20px; white-space: nowrap; } .phone #race .gap { font-size: 15px; } .phone #race p, .phone #race li:nth-child(n+4):not(.me), .phone #race li span:nth-child(3) { display: none; } .phone #race li { grid-template-columns: 1.2em 1fr auto; }
+
+/* Tricks: the combo so far, over the bottom of the view */
+#tricks { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); text-align: center; width: max-content; max-width: calc(100% - 640px); min-width: 180px; } #tricks p { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.15; }
+#tricks strong { display: block; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; } #tricks i { display: block; height: 4px; margin-top: 6px; background: var(--hot); transform-origin: center; }
+#tricks.banked strong, #tricks.banked p { color: var(--hot); } #tricks.lost strong { color: #ff8a78; text-decoration: line-through; } #tricks.banked i, #tricks.lost i { visibility: hidden; } #hud.down #tricks:not(.lost) { visibility: hidden; }
+#status #broken { display: block; color: #ff9c85; font-weight: 600; max-width: 15em; } #status #broken:empty { display: none; }
+.phone #tricks { bottom: calc(var(--b) + 112px); max-width: 60vw; } .phone #tricks p { font-size: 15px; } .phone #tricks strong { font-size: 28px; }
+
+/* Watching a replay */
+#replay { position: fixed; inset: 0; pointer-events: none; transition: opacity 0.35s; } #replay button, #replay input { pointer-events: auto; } #replay.idle { opacity: 0; cursor: none; } #replay.idle:focus-within { opacity: 1; }
+.replaying #hud, .replaying #blackout { visibility: hidden; } .replaying #view { cursor: grab; } .r-top { position: absolute; top: 18px; left: 18px; }
+.r-bar { position: absolute; left: 18px; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: rgb(15 14 12 / 0.82); border-radius: 2px; } .r-bar button { white-space: nowrap; font-size: 17px; } .r-bar button b { display: inline-block; } .r-top button { background: rgb(15 14 12 / 0.82); font-size: 17px; }
+[data-r=play] { min-width: 118px; } [data-r=pace] { min-width: 140px; text-align: left; } [data-r=cam] { min-width: 182px; text-align: left; } .r-bar output { font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.r-line { position: relative; flex: 1; min-width: 80px; display: flex; } .r-line input { width: 100%; margin: 0; accent-color: var(--hot); cursor: pointer; height: 26px; } .marks { position: absolute; left: 8px; right: 8px; top: -3px; height: 5px; pointer-events: none; } .marks i { position: absolute; width: 3px; height: 5px; margin-left: -1px; background: var(--ink); } .marks .crash { background: #ff6a50; }
+.phone .r-top { top: var(--t); left: var(--l); } .phone .r-bar { left: var(--l); right: var(--r); bottom: var(--b); gap: 8px; padding: 8px; flex-wrap: wrap; } .phone #replay kbd { display: none; } .phone #replay button { font-size: 15px; padding: 9px 10px; min-width: 0; }
+@media (max-width: 760px) { .r-bar { flex-wrap: wrap; } .r-line { order: -1; flex: 1 0 70%; } .r-bar output { order: -1; } #tricks { max-width: 60vw; } }
 
 /* Headings on every panel */
 #garage h1, #editor h2, #builder h2, #crash strong, #loading strong { font-weight: 800; text-transform: uppercase; letter-spacing: -0.01em; }
@@ -116,6 +132,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .phone #quick { top: calc(var(--t) + 62px); left: var(--l); right: calc(var(--r) + 112px); flex-flow: row wrap; gap: 6px; }
 .phone #quick button { font-size: 14px; padding: 7px 9px; background: rgb(20 18 14 / 0.6); }
 .phone #quick kbd, .phone .mapkeys kbd, .phone #body-gauge, .phone #hud #credit { display: none; }
+.phone #hud-camera i { display: none; }
 .phone #minimap { width: 100px; height: 100px; top: var(--t); right: var(--r); }
 .phone #dash { width: 164px; height: 104px; right: auto; left: 50%; transform: translateX(-50%); bottom: var(--b); }
 .phone #hint { bottom: 50%; font-size: 18px; padding: 0 20px; pointer-events: auto; }
@@ -124,10 +141,16 @@ button:disabled { opacity: 0.45; cursor: default; }
 .phone #hud.down #minimap { left: var(--l); bottom: var(--b); }
 .phone .mapkeys { top: var(--t); left: var(--l); flex-wrap: wrap; } .phone .mapkeys button { padding: 9px 12px; }
 @media (orientation: portrait) {
-  .phone #toast { top: 30%; }
-  .phone .t-right { grid-template: 'hop skid' 46px 'down up' 46px 'brake gas' 132px / 78px 78px; }
+  .phone #tricks { bottom: calc(var(--b) + 250px); max-width: 84vw; } .phone #hud.down #tricks { bottom: auto; top: calc(var(--t) + 214px); }
+  /* Top to bottom: speed, place and map; buttons; race clock. Then nothing until the thumb controls, so the bike is in the clear. */
+  .phone #dash { left: var(--l); top: var(--t); bottom: auto; transform: none; width: 158px; height: 100px; }
+  .phone #status { left: calc(var(--l) + 166px); right: calc(var(--r) + 108px); font-size: 13px; line-height: 1.25; } .phone #status b { display: none; } .phone #status span { display: block; }
+  .phone #quick { top: calc(var(--t) + 108px); right: var(--r); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+  .phone #quick button { flex: none; font-size: 13px; padding: 8px; }
+  .phone #race { top: calc(var(--t) + 150px); width: max-content; min-width: 170px; max-width: calc(100% - 24px); padding: 3px 12px 5px; } .phone #race li:nth-child(n+2):not(.me) { display: none; }
+  .phone #toast { top: calc(var(--t) + 214px); max-width: 90vw; } .phone #hint { left: var(--l); right: auto; bottom: calc(var(--b) + 190px); width: 164px; padding: 6px 10px; font-size: 15px; line-height: 1.2; text-align: left; background: rgb(20 18 14 / 0.6); border-radius: 2px; }
+  .phone .t-right { grid-template: 'hop skid' 46px 'down up' 46px 'brake gas' 118px / 78px 78px; }
   .phone #touch .t-steer { width: 164px; }
-  .phone #dash { bottom: calc(var(--b) + 252px); }
   .phone #hud.down #minimap { left: auto; bottom: auto; right: var(--r); top: var(--t); }
 }
 

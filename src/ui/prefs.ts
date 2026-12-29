@@ -1,5 +1,5 @@
 import { DETAIL_RANGE, from, GFX, SIGHT, VIEW_RANGE, type Dials } from '../graphics/settings';
-import { pickWeather, SKIES, WEATHER, type Choice } from '../graphics/weather';
+import { pickWeather, pickWind, SKIES, WEATHER, WINDS, type Blow, type Choice } from '../graphics/weather';
 import { HEAR, type Listening } from '../audio/space';
 import { LENS } from '../render/cameras';
 import { HELP, NO_HELP, type Help } from '../physics/rider';
@@ -64,9 +64,12 @@ export function stepper<T extends string | number | boolean>(el: HTMLElement, id
 /** What you listen on, which decides how sounds are placed around you. */
 export const soundPanel = (el: HTMLElement, changed: (on: Listening) => void) =>
   stepper<Listening>(el, 'pref-sound', 'Listening on', 'Headphones: sounds come from all around you, including behind, above and below. Speakers: left and right only, and duller when behind you.', [['headphones', 'Headphones'], ['speakers', 'Speakers']], () => HEAR.on, changed);
-/** The sky, in Graphics V2 and V3. */
-export const weatherPanel = (el: HTMLElement) =>
-  stepper<Choice>(el, 'pref-weather', 'Weather', 'Needs Graphics V2 or V3. Only changes how it looks and sounds: wet ground grips the same as dry.', [['auto', 'Changes by itself'], ...(Object.entries(SKIES) as [Choice, string][])], () => WEATHER.choice, pickWeather);
+/** The sky, in every look but V1. */
+export function weatherPanel(el: HTMLElement) {
+  const sky = stepper<Choice>(el, 'pref-weather', 'Weather', 'Not in Graphics V1. Only changes how it looks and sounds: wet ground grips the same as dry.', [['auto', 'Changes by itself'], ...(Object.entries(SKIES) as [Choice, string][])], () => WEATHER.choice, pickWeather);
+  const wind = stepper<Blow>(el, 'pref-wind', 'Wind', 'Sways trees and grass, and carries rain, dust and clouds. It never pushes the bike.', [['auto', 'Follows the weather'], ...(Object.entries(WINDS).map(([k, v]) => [k, v[0]]) as [Blow, string][])], () => WEATHER.blow, pickWind);
+  return () => { sky(); wind(); };
+}
 
 export const TRAFFIC = { level: 0.4 };
 /** How many cars there are. */

@@ -1,4 +1,9 @@
 import { PHONE } from '../phone';
+import { musicPanel, type Music } from '../audio/music';
+import { pickTime, TIME, TIMES, type Hour } from '../graphics/time';
+import { DAMAGE } from '../physics/damage';
+import { HAUNT, saveHaunt, type Haunt } from '../replay/ghosts';
+import { STYLE } from '../tricks/hud';
 import { BIKES } from '../physics/specs';
 import type { Board } from '../race/board';
 import { findPlace } from '../roads/osm';
@@ -9,13 +14,14 @@ import { spots, step } from './focus';
 import { MapPicker } from './mapPicker';
 import type { Mode } from './modes';
 import { myHills, type Design } from '../world/hillDesign';
-import { GFX, lookNow, setLook, type Look } from '../graphics/settings';
+import { GFX, lookNow, saveGraphics, setLook, type Look } from '../graphics/settings';
 import type { Listening } from '../audio/space';
+import { LANDS, pickLand } from '../world/rough';
 import { graphicsPanel, lensPanel, soundPanel, loadPrefs, prefsPanel, stepper, trafficPanel, sightPanel, weatherPanel } from './prefs';
 
 /** Good places to start, all checked to load. */
 const PLACES: [string, number, number][] = [
-  ['Stelvio Pass, Italy', 46.5287, 10.4531], ['Tail of the Dragon, USA', 35.4785, -83.9335], ['Transfăgărășan, Romania', 45.5985, 24.6165], ['Moab, Utah', 38.5738, -109.5462], ['Eagle Ledge Trail, Vermont', 44.44305, -72.49934],
+  ['Eagle Ledge Trail, Vermont', 44.44305, -72.49934], ['West Hill Road, Montgomery, Vermont', 44.84585, -72.65253],
 ];
 /** A legal trail in Vermont that's always worth a visit: Class 4 roads and legal trails all round it. */
 export const VERMONT = { lat: 44.44305, lon: -72.49934, size: 4096, name: 'Eagle Ledge Trail, Vermont', heading: -2.24 };
@@ -35,13 +41,13 @@ const keys = (m: Mode): [string, [string, string][]][] => [
   ['Riding', K(['Gas', 'W'], m === 'v3' ? ['Brake, both wheels. Hold to back up', 'S'] : ['Front brake', 'S'], [m === 'v3' ? 'Skid the back wheel' : 'Rear brake', 'Space'], [m === 'v3' ? 'Steer' : 'Turn the bars', 'A D'], ['Half gas or brake', 'F'])],
   ['Your body', K(['Lean: tap for a step, hold for all', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'], ['Stand, sit', 'Z'], ['Crouch, release to pop', 'C'], ...(m === 'v3' ? K(['Backflip off a big jump', 'W + ↓']) : []))],
   ['Gears and engine', K(['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Start the engine', 'X'], ['Auto shift', 'T'])],
-  ['Getting around', K(['Back to the road, or restart a timed run', 'R'], ['Pick up the bike here', 'Y'], ['Back to the start', 'Backspace'], ['Full map', 'K'], ['Summit Drop start, on the mountain', 'O'], ['New random hill, or edit your own', 'Enter'], ['Ride a hill down, or back up', '1'])],
-  ['Bike and view', K(['Change camera', 'V'], ['Garage', 'I'], ['Swap bike', 'B'], ['Swap physics', 'H'], ['Swap graphics', 'J'], ['Mute', 'M'], ['mph, km/h', 'U'])],
+  ['Getting around', K(['Back to the road, or restart a timed run', 'R'], ['Pick up the bike here', 'Y'], ['Back to the start', 'Backspace'], ['Full map', 'K'], ['Summit Drop start, on the mountain', 'O'], ['New random hill, or edit your own', 'Enter'], ['Ride a hill down, or back up', '1'], ['Watch a replay', '2'])],
+  ['Bike and view', K(['Change camera', 'V'], ['Garage', 'I'], ['Swap bike', 'B'], ['Swap physics', 'H'], ['Swap graphics', 'J'], ['Mute', 'M'], ['Next song', '4'], ['Day or night', '3'], ['mph, km/h', 'U'])],
   ['Tools', K(['Menu', 'Esc'], ['Edit the ground or the hill', 'Tab'], ['Tuning panel', 'G'], ['Telemetry', 'L'])],
 ];
-const PAD: [string, [string, string][]][] = [['Controller', K(['Gas, brake', 'RT LT'], ['Skid the back wheel', 'A'], ['Steer', 'Left stick'], ['Move your weight', 'Right stick'], ['Shift up, down', 'B X'], ['Clutch', 'LB'], ['Crouch, release to pop', 'RB'], ['Back to the road, or restart a run', 'Y'], ['Back to the start', 'View'], ['Change camera', 'Right stick click'], ['Menu', 'Menu'])]];
+const PAD: [string, [string, string][]][] = [['Controller', K(['Gas, brake', 'RT LT'], ['Skid the back wheel', 'A'], ['Steer', 'Left stick'], ['Move your weight', 'Right stick'], ['Shift up, down', 'B X'], ['Clutch', 'LB'], ['Crouch, release to pop', 'RB'], ['Back to the road, or restart a run', 'Y'], ['Back to the start', 'View'], ['Change camera', 'Right stick click'], ['Watch a replay', 'D-pad down'], ['Day or night', 'D-pad up'], ['Next song', 'D-pad right'], ['Menu', 'Menu'])]];
 const TOUCH: [string, [string, string][]][] = [['Touch', K(['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Skid the back wheel', 'Skid'], ['Crouch, let go to hop', 'Hop'], ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'])]];
-const cap = (k: string) => (/^(← \+ →|W \+ ↓|.* stick.*)$/.test(k) ? [k] : k.split(' ')).map((x) => `<kbd>${x}</kbd>`).join(' ');
+const cap = (k: string) => (/^(← \+ →|W \+ ↓|D-pad .*|.* stick.*)$/.test(k) ? [k] : k.split(' ')).map((x) => `<kbd>${x}</kbd>`).join(' ');
 const keyList = (list: [string, [string, string][]][], plain = false) => `<div class="keys">${list.map(([h, rows]) => `<section><h3>${h}</h3>${rows.map(([a, k]) => `<div><span>${a}</span><span>${plain ? k : cap(k)}</span></div>`).join('')}</section>`).join('')}</div>`;
 
 const NAV: [Page, string][] = [['daily', 'Daily challenge'], ['ride', 'Ride'], ['roads', 'Real roads'], ['online', 'Ride together'], ['garage', 'Garage'], ['settings', 'Settings']];
@@ -53,9 +59,13 @@ const tab = (t: string, body: string) => `<div class="tab" data-tab="${t}" role=
 export interface Options { auto: boolean; metric: boolean; sound: boolean; view: number }
 export interface MenuCalls {
   bike(i: number): void; go(): void; start(k: Start): void; own(d: Design): void; place(p: Pick & { heading?: number }): void; again(): void; restart(): void;
-  mode(m: Mode): void; look(): void; sight(): void; traffic(): void; listen(on: Listening): void; join(link: string, name: string): void; leave(): void; visit(id: number): void; garage(): void;
+  mode(m: Mode): void; look(): void; sight(): void; land: () => void; traffic(): void; listen(on: Listening): void; join(link: string, name: string): void; leave(): void; visit(id: number): void; garage(): void;
   /** The daily page is showing: get the shared times, if there are any. */
   daily(): void; options: Options;
+  /** On an always-on server: to a shared place, to a rider, and online under this name. */
+  lobby(k: 'demo' | 'daily'): void; meet(id: number): void; online(name: string): void;
+  /** The ghost to race against was changed. */
+  haunt(): void; music: Music; say(s: string): void;
 }
 
 /** The title screen and the pause menu: the same pages, with the bike and the world behind them. */
@@ -83,19 +93,21 @@ export class Menu {
           <form id="find"><input id="find-q" type="search" placeholder="Town, pass, road, or 46.53, 10.45" aria-label="Search for a place"><button>Search</button></form><div id="found" class="chips"></div>
           <div class="mapwrap"><canvas id="pick" tabindex="0" aria-label="Map. Drag to move, plus and minus to zoom"></canvas><div class="zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" tabindex="-1">© OpenStreetMap contributors</a></div>
           <div id="size" class="sliders"></div><div class="go"><button type="button" id="build" class="primary big">Ride here</button><p id="place-msg" role="status"></p></div>${PHONE ? `<p class="credits">${document.getElementById('credit')!.textContent}</p>` : ''}`)}
-        ${page('online', 'Ride together', `<p class="note" id="with-how">Ride with friends. One person runs <b>npm run host</b> on their computer and sends the link it prints. Paste it here, or just open it.</p>
+        ${page('online', 'Ride together', `<div id="srv" hidden><p class="note" id="srv-state" role="status"></p><div id="srv-on"><h3>Lobbies</h3><div class="lobbies">${([['demo', 'Test track'], ['daily', 'Daily challenge']] as const).map(([k, n]) => `<div><b>${n}</b><span></span><button type="button" class="primary" data-lobby="${k}">Join</button></div>`).join('')}</div>
+            <p class="note" id="srv-roads"></p><div id="srv-who"></div></div><form id="srv-name"><label>Your name<input maxlength="16" autocomplete="nickname"></label><button>Save</button></form><div class="chips"><button type="button" id="srv-go"></button></div></div>
+          <p class="note" id="with-how">Ride with friends. One person runs <b>npm run host</b> on their computer and sends the link it prints. Paste it here, or just open it.</p>
           <form id="with-join"><label>Your name<input id="with-name" maxlength="16" autocomplete="nickname"></label><label>Ride link<input id="with-link" autocomplete="off"></label><button class="primary">Join</button></form>
           <div id="with-now" hidden><p id="with-state" role="status"></p><div id="with-who"></div><div class="chips" id="with-do"></div></div>`)}
         ${page('garage', 'Garage', `<div class="list bikes">${BIKES.map((b, i) => `<button type="button" data-bike="${i}"><b>${b.name}</b><span>${b.blurb}</span></button>`).join('')}</div><div class="go"><button type="button" class="primary big" data-garage>Customize</button><span class="left">Paint, parts and riding gear</span></div>`)}
         ${page('settings', 'Settings', `<div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-to="${k}">${n}</button>`).join('')}</div>
           ${tab('riding', `<div class="list"><button type="button" data-mode="v3"><b>MAIN PHYSICS</b><span>Hold a side to lean into the turn. You shift, throw your weight and get all the torque. Slides, highsides and loop-outs are yours too</span></button><button type="button" data-mode="v1"><b>REAL/IMPOSSIBLE</b><span>You work the bars and your weight, and nothing holds the bike up unless you turn on help</span></button></div>
-            <div id="s-auto" class="sliders"></div><div data-for="v3"><div id="prefs3" class="sliders"></div></div><div data-for="v1"><div id="prefs" class="sliders"></div></div>
+            <div id="s-auto" class="sliders"></div><div id="s-game" class="sliders"></div><div data-for="v3"><div id="prefs3" class="sliders"></div></div><div data-for="v1"><div id="prefs" class="sliders"></div></div>
             <p class="note" data-for="v3">Hold a side and the bike leans into the turn. The rider keeps it up while the tyres grip. Lock the rear, or stay on full gas while leaned over, and it will slide, then throw you off. Lean your body into a turn to go tighter, right up to the edge of grip. ${PHONE ? 'Keep your thumb low on Gas for less of it.' : 'Hold F for half gas.'}</p>
             <p class="note" data-for="v1">The keys turn the handlebars, and you do the countersteering. At speed, push <b>left</b> to drop the bike <b>right</b>, then push <b>right</b> to catch it and stand it back up. Your feet help below about 9 mph. With balance help off, nothing else holds the bike up but you, so keep making small taps.</p>`)}
           ${tab('world', '<div id="s-world" class="sliders"></div><div id="traffic" class="sliders"></div>')}
-          ${tab('graphics', `<div class="list looks"><button type="button" data-look="v1"><b>Graphics V1</b><span>The original look, simple and quick</span></button><button type="button" data-look="v2"><b>Graphics V2</b><span>Realistic light, sky, ground, plants and water</span></button><button type="button" data-look="v3"><b>Graphics V3</b><span>A painted world: bold skies, rich colour and soft, round trees</span></button></div><div id="sight" class="sliders"></div><div id="dials" class="sliders" hidden></div>`)}
+          ${tab('graphics', `<div class="list looks"><button type="button" data-look="v1"><b>Graphics V1</b><span>The original look, simple and quick</span></button><button type="button" data-look="v2"><b>Graphics V2</b><span>Realistic light, sky, ground, plants and water</span></button><button type="button" data-look="v3"><b>Graphics V3</b><span>A painted world: bold skies, rich colour and soft, round trees</span></button><button type="button" data-look="v4"><b>Graphics V4</b><span>Real trees, light and water with a touch of the painted look, and the smoothest</span></button></div><div id="sight" class="sliders"></div><div id="s-steady"></div><div id="dials" class="sliders" hidden></div>`)}
           ${tab('camera', '<div id="s-view" class="sliders"></div><div id="lens" class="sliders"></div>')}
-          ${tab('sound', '<div id="sound" class="sliders"></div>')}
+          ${tab('sound', '<div id="sound" class="sliders"></div><div id="s-music"></div>')}
           ${tab('controls', PHONE ? keyList(TOUCH, true) : `<div data-for="v3">${keyList(keys('v3'))}</div><div data-for="v1">${keyList(keys('v1'))}</div>${keyList(PAD)}`)}`)}
       </div>
       <footer><p id="m-tip"></p><p id="m-keys"></p></footer>`;
@@ -117,17 +129,23 @@ export class Menu {
     all('[data-garage]', (b) => (b.onclick = () => cb.garage()));
     const name0 = $<HTMLInputElement>('#with-name'), link0 = $<HTMLInputElement>('#with-link'); name0.value = localStorage.getItem('name') ?? '';
     $<HTMLFormElement>('#with-join').onsubmit = (e) => { e.preventDefault(); localStorage.setItem('name', name0.value.trim()); cb.join(link0.value, name0.value.trim()); };
+    all('[data-lobby]', (b) => (b.onclick = () => cb.lobby(b.dataset.lobby as 'demo' | 'daily')));
+    $<HTMLFormElement>('#srv-name').onsubmit = (e) => { e.preventDefault(); const n = $<HTMLInputElement>('#srv-name input').value.trim(); if (n) cb.online(n); };
     // ---- settings
     this.shows.push(prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque']),
       stepper($('#s-auto'), 'pref-auto', 'Gearbox', 'Automatic shifts for you. You can still shift by hand whenever you like.', [[false, 'Manual'], [true, 'Automatic']], () => o.auto, (v) => (o.auto = v)),
-      weatherPanel($('#s-world')), stepper($('#s-world'), 'pref-units', 'Units', 'For speed, distance and height, everywhere in the game.', [[false, 'Miles and feet'], [true, 'Kilometres and metres']], () => o.metric, (v) => { o.metric = v; this.today(); }),
+      stepper<Haunt>($('#s-game'), 'pref-ghost', 'Ghost', 'A see-through rider to race on timed runs. The fastest of the day needs a ride with friends; on your own it races your best.', [['best', 'Your best run'], ['day', "Today's fastest"], ['off', 'Off']], () => HAUNT.who, (v) => { HAUNT.who = v; saveHaunt(); cb.haunt(); }),
+      stepper($('#s-game'), 'pref-damage', 'Crash damage', 'Bent bars pull to one side, broken levers brake badly, a smashed headlight goes dark. Back to start, a new run or the garage puts it right.', [[true, 'On'], [false, 'Off']], () => DAMAGE.on, (v) => { DAMAGE.on = v; localStorage.setItem('damage', `${+v}`); }),
+      stepper($('#s-game'), 'pref-tricks', 'Trick scores', 'Points for wheelies, stoppies, slides, air, whips and flips. Different tricks close together multiply. Crash and the combo is gone.', [[true, 'On'], [false, 'Off']], () => STYLE.on, (v) => { STYLE.on = v; localStorage.setItem('tricks', `${+v}`); }),
+      stepper<Hour>($('#s-world'), 'pref-time', 'Time of day', 'Your headlight comes on by itself when it gets dark.', Object.entries(TIMES) as [Hour, string][], () => TIME.choice, pickTime), musicPanel($('#s-music'), cb.music, (s) => cb.say(s)),
+      weatherPanel($('#s-world')), stepper<number>($('#s-world'), 'pref-land', 'Land', 'Wild: rough trails with rocks, washouts, streams and puddles, some of them deep, and woods that change as you go. Original: smoother and simpler. Shared rides always use Wild.', [[2, 'Wild'], [1, 'Original']], () => LANDS.version, (v) => { pickLand(v); cb.land(); }), stepper($('#s-world'), 'pref-units', 'Units', 'For speed, distance and height, everywhere in the game.', [[false, 'Miles and feet'], [true, 'Kilometres and metres']], () => o.metric, (v) => { o.metric = v; this.today(); }),
       stepper($('#s-view'), 'pref-view', 'View', 'You can also change it while riding.', VIEWS.map((v, i) => [i, v.name] as [number, string]), () => o.view, (v) => (o.view = v)),
       stepper($('#sound'), 'pref-mute', 'Sound', 'Everything: engine, tyres, wind, water and weather.', [[true, 'On'], [false, 'Off']], () => o.sound, (v) => (o.sound = v)), soundPanel($('#sound'), cb.listen));
-    lensPanel($('#lens')); trafficPanel($('#traffic'), cb.traffic); sightPanel($('#sight'), cb.sight); this.showDials = graphicsPanel($('#dials'), cb.look); this.markLook();
+    lensPanel($('#lens')); trafficPanel($('#traffic'), cb.traffic); sightPanel($('#sight'), cb.sight); stepper($('#s-steady'), 'pref-steady', 'Smooth frame rate', 'Graphics V4 draws a little less sharply whenever your machine falls behind, and sharpens up again when it catches up.', [[true, 'On'], [false, 'Off']], () => GFX.steady, (v) => { GFX.steady = v; saveGraphics(); }); this.showDials = graphicsPanel($('#dials'), cb.look); this.markLook();
     // ---- real roads
     let name = ''; const map = (this.map = new MapPicker($<HTMLCanvasElement>('#pick'), () => (name = '')));
     const chips = (list: { name: string; lat: number; lon: number }[]) => $('#found').replaceChildren(...list.map((p) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.onclick = () => { map.go(p); name = p.name === VERMONT.name ? p.name : p.name.split(',')[0]; }; return b; }));
-    const presets = PLACES.map(([n, lat, lon]) => ({ name: n, lat, lon })); chips(presets); map.go(presets[0]); name = 'Stelvio Pass';
+    const presets = PLACES.map(([n, lat, lon]) => ({ name: n, lat, lon })); chips(presets); map.go(presets[0]); name = presets[0].name;
     $('#again').onclick = () => cb.again();
     all('[data-z]', (b) => (b.onclick = () => map.zoomBy(+b.dataset.z!)));
     stepper($('#size'), 'pref-size', 'Area', 'The orange square is downloaded ahead while you ride, and the map keeps loading past its edge.', [4096, 8192, 16384, 24576, 32768].map((n) => [n, `${Math.round(n / 1000)} km`] as [number, string]), () => map.size, (v) => { map.size = v; map.fit(); });
@@ -217,10 +235,25 @@ export class Menu {
   hills() { this.el.querySelector('#mine')!.replaceChildren(...myHills().map((d) => { const b = document.createElement('button'), n = document.createElement('b'); b.type = 'button'; n.textContent = d.name; b.append(n); b.onclick = () => this.cb.own(d); return b; })); }
   /** Opened from a ride link: all that's left is a name. */
   invite(link: string) { this.el.classList.add('invited', 'deep'); this.turn('online'); this.el.querySelector<HTMLInputElement>('#with-link')!.value = link; this.el.querySelector('#with-how')!.textContent = "You're invited to a ride. Pick a name and join."; if (!PHONE) this.el.querySelector<HTMLElement>('#with-name')!.focus({ preventScroll: true }); }
+  /** Who is on an always-on server, and where. */
+  server(s: { on: boolean; connected: boolean; name: string; collide: boolean; people: { id: number; name: string; colour: string; at: string; place?: string; far?: number; here: boolean }[] }) {
+    const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!, make = (tag: string, text = '') => { const e = document.createElement(tag); e.textContent = text; return e; }, km = this.cb.options.metric, n = s.people.length, riding = (k: string) => { const c = s.people.filter((p) => p.at === k).length; return c ? `${c} riding` : 'Nobody here yet'; };
+    $('#srv').hidden = false; $('#with-join').hidden = $('#with-how').hidden = $('#with-now').hidden = true; $('#srv-on').hidden = !s.connected; if (!s.on) this.shared = undefined;
+    $('#srv-state').textContent = !s.on ? 'You are riding offline. Go online to see other riders and share your times.' : !s.connected ? 'Connecting' : n ? `${n} other ${n === 1 ? 'rider' : 'riders'} online. Go where someone is riding and you'll see each other.` : "You're online. Nobody else is, yet.";
+    this.nav.querySelector('[data-page=online]')!.innerHTML = `Ride together${s.connected && n ? `<small>${n} online</small>` : ''}`;
+    $('[data-lobby=demo]').previousElementSibling!.textContent = `${riding('demo')}. ${s.collide ? 'Bikes can hit each other' : 'Bikes pass through each other'}`; $('[data-lobby=daily]').previousElementSibling!.textContent = `${riding('daily')}. Bikes pass through each other`;
+    $('#srv-roads').textContent = 'On real roads you see anyone riding within about 2 miles of you.'.replace('2 miles', km ? '4 km' : '2 miles');
+    $('#srv-who').replaceChildren(...[...s.people].sort((a, b) => +b.here - +a.here || (a.far ?? 1e9) - (b.far ?? 1e9)).map((p) => {
+      const row = make('div'), d = make('i'), far = p.far === undefined || p.far > 1e5 ? '' : `, ${km ? `${(p.far / 1000).toFixed(1)} km` : `${(p.far / 1609).toFixed(1)} mi`} away`; d.style.background = p.colour;
+      row.append(d, make('span', `${p.name}, ${{ '': 'looking around', demo: 'on the test track', daily: 'on the daily challenge', mountain: 'on the mountain', endless: 'on the endless road', hill: 'on a hill', place: `${p.place ?? 'on real roads'}${far}` }[p.at] ?? ''}`));
+      if (p.at) { const b = make('button', 'Ride to them') as HTMLButtonElement; b.type = 'button'; b.onclick = () => this.cb.meet(p.id); row.append(b); } return row;
+    }));
+    const name = $<HTMLInputElement>('#srv-name input'); if (document.activeElement !== name) name.value = s.name; const go = $<HTMLButtonElement>('#srv-go'); go.textContent = s.on ? 'Go offline' : 'Go online'; go.onclick = () => (s.on ? this.cb.leave() : this.cb.online(name.value.trim()));
+  }
   /** Who is on the ride. */
   company(g: { on: boolean; connected: boolean; host: boolean; links: string[]; people: { id: number; name: string; host: boolean; here: boolean; colour: string }[] }) {
     const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!, make = (tag: string, text: string) => { const e = document.createElement(tag); e.textContent = text; return e; };
-    $('#with-join').hidden = $('#with-how').hidden = g.on; $('#with-now').hidden = !g.on;
+    $('#srv').hidden = true; $('#with-join').hidden = $('#with-how').hidden = g.on; $('#with-now').hidden = !g.on;
     if (!g.on) { this.shared = undefined; return; }
     this.el.classList.remove('invited');
     $('#with-state').textContent = !g.connected ? 'Connecting' : `${g.people.length ? `Riding with ${g.people.length}` : 'Nobody else is here yet'}. ${g.host ? 'You are the host: wherever you go, everyone goes.' : 'The host picks where to ride.'}`;
@@ -257,7 +290,7 @@ export class Menu {
   /** Show which graphics are on, and their sliders with them. */
   markLook() {
     this.el.querySelectorAll<HTMLElement>('[data-look]').forEach((b) => { const on = b.dataset.look === lookNow(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); });
-    this.el.querySelector<HTMLElement>('#dials')!.hidden = !GFX.on; this.showDials();
+    this.el.querySelector<HTMLElement>('#dials')!.hidden = !GFX.on; this.el.querySelector<HTMLElement>('#s-steady')!.hidden = !GFX.next; this.showDials();
   }
   mark(bike: number) { this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => { const on = +b.dataset.bike! === bike; b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); }); }
 }

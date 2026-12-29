@@ -47,7 +47,8 @@ export const waterV2 = () => ({
       if (gSkies.w > .01) { // rain pocks the surface
         float bit = texture2D(gNoise, w.xz*1.9 + fract(gTime*vec2(3.1,2.3))).g; mirror = mix(mirror, mirror*.8 + .06, smoothstep(.55,.7,bit)*gSkies.w*calm); }
       vec3 body = (stream ? vec3(.055,.085,.060) : vec3(.018,.070,.078))*(.45 + .85*shade)*(1. - .6*gSkies.y);
-      if (gArt > .5) { body = mix(vec3(.10,.47,.46), vec3(.018,.155,.30), smoothstep(.2,3.,thick))*(.50 + .75*shade)*(1. - .5*gSkies.y); fres *= .72; }
+      if (gArt > .5) { body = mix(vec3(.10,.47,.46), vec3(.018,.155,.30), smoothstep(.2,3.,thick))*(.50 + .75*shade)*(1. - .5*gSkies.y); fres *= mix(.72, 1., gNext); if (gNext > .5) body = mix(vec3(.070,.250,.215), vec3(.012,.085,.135), smoothstep(.1,3.2,thick))*(.42 + .80*shade)*(1. - .5*gSkies.y); }
+      body *= gGloam();
       float deep = 1. - exp(-thick*(stream ? 1.5 : gArt > .5 ? 1.5 : .95));
       // Foam: white water down steep streams, a broken line along the shore.
       float bits = texture2D(gNoise, (stream ? vec2(f.x*.42, f.y*.10 - gTime*.30) : w.xz*.16 + gTime*.01)).r*.6 + texture2D(gNoise, (stream ? vec2(f.x*1.1, f.y*.30 - gTime*.75) : w.xz*.6 - gTime*.015)).g*.4;
@@ -55,13 +56,13 @@ export const waterV2 = () => ({
       #if LEVEL > 0
         if (known) { float lap = .28 + .10*sin(gTime*.9 + bits*9.); foam = max(foam, (1.-smoothstep(0., lap, bed))*smoothstep(.40,.62,bits)*(stream ? .35 : .6)*(1.-smoothstep(60.,140.,far))); }
       #endif
-      if (gArt > .5) { foam = smoothstep(.30,.36,foam)*.92; if (!stream) { float ring = texture2D(gNoise, w.xz*.055 + gTime*vec2(.006,.004)).r - texture2D(gNoise, w.zx*.071 - gTime*.005).r; foam = max(foam, smoothstep(.012,.004,abs(ring))*.20*calm); } }
+      if (gArt > .5 && gNext < .5) { foam = smoothstep(.30,.36,foam)*.92; if (!stream) { float ring = texture2D(gNoise, w.xz*.055 + gTime*vec2(.006,.004)).r - texture2D(gNoise, w.zx*.071 - gTime*.005).r; foam = max(foam, smoothstep(.012,.004,abs(ring))*.20*calm); } }
       float cover = 1. - (1.-fres)*(1.-deep);
       vec3 c = (mirror*fres + body*(1.-fres)*deep)/max(cover,.001);
       vec3 h = normalize(gSun - v); float gloss = mix(260., 900., calm);
       vec3 glint = vec3(1.,.86,.62)*pow(max(dot(n,h),0.), gloss)*gloss*.035*shade*fres*6.;
-      c = mix(c, vec3(.86,.90,.90)*(.35 + .75*shade)*(1. - .5*gSkies.y), foam); cover = max(cover, foam);
-      c += min(glint, vec3(14.));
+      c = mix(c, vec3(.86,.90,.90)*gGloam()*(.35 + .75*shade)*(1. - .5*gSkies.y), foam); cover = max(cover, foam);
+      c += min(glint*mix(vec3(1.), vec3(.05,.08,.14), gNight), vec3(14.));
       gl_FragColor = vec4(gHaze(c, to, fogRange.y), cover);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

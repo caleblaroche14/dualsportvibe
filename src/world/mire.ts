@@ -6,7 +6,9 @@ export const POOL = 8;
 const CELL = 16, HALF = 1048576, SPOTS = 60000;
 /** Water left in a hollow in dry weather, as a share of its depth. */
 const DREGS = 0.16;
-export const poolLevel = (lip: number, depth: number, fill: number) => lip - 0.02 - depth * (1 - DREGS - (1 - DREGS) * fill);
+/** Hollows this deep (m) reach the water table, so they never dry out much. */
+export const DEEP = 0.56;
+export const poolLevel = (lip: number, depth: number, fill: number) => lip - 0.02 - depth * (1 - fill) * (1 - (depth > DEEP ? 0.8 : DREGS));
 
 /** How wet the ground is, the puddles that swell and drain with it, and the mud wheels have stirred. */
 export class Mire implements Soak {

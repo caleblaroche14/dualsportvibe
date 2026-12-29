@@ -16,7 +16,7 @@ export class Pose {
 
   capture(b: Motorcycle) {
     this.pos.copy(b.pos); this.quat.copy(b.quat); this.rider.copy(b.rider.pos);
-    this.steer = b.steer;
+    this.steer = b.steer + b.damage.bend;
     this.frontX = b.wheels[0].x; this.rearX = b.wheels[1].x;
     this.frontSpin = b.wheels[0].angle; this.rearSpin = b.wheels[1].angle;
     const d = b.ragdoll?.bodies ?? [];

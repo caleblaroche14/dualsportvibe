@@ -12,7 +12,7 @@ export function waterMaterial(fog: THREE.Fog, sun: THREE.Vector3) {
       // flow = metres across, metres down the stream, steepness, 1 for a stream or 0 for the lake
       vertexShader: `attribute vec4 flow; varying vec4 f; varying vec3 w; varying float far;
         void main(){ f = flow; vec4 p = modelMatrix*vec4(position,1.); w = p.xyz; p = viewMatrix*p; far = -p.z; gl_Position = projectionMatrix*p; }`,
-      fragmentShader: `varying vec4 f; varying vec3 w; varying float far; uniform float time; uniform vec3 sun, fogColor; uniform vec2 fogRange;
+      fragmentShader: `varying vec4 f; varying vec3 w; varying float far; uniform float time, gNight; uniform vec3 sun, fogColor; uniform vec2 fogRange;
         float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
         float n(vec2 p){ vec2 i=floor(p),u=fract(p); u=u*u*(3.-2.*u); return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y); }
         float wave(vec2 p){ return n(p)*.6 + n(p*2.3+7.)*.4; }
@@ -29,6 +29,7 @@ export function waterMaterial(fog: THREE.Fog, sun: THREE.Vector3) {
           float foam = f.w*smoothstep(.66,.95, n(vec2(f.x*2.4, f.y*.9-time*2.6))*.65+n(vec2(f.x*6.,f.y*3.-time*4.))*.35 + min(f.z*1.1,.3));
           c = mix(c, vec3(.75,.8,.8), foam*.45);
           float alpha = f.w > .5 ? clamp(.42+fres*.58+foam*.4,0.,1.) : .94;
+          c *= 1. - .95*smoothstep(0.,.8,gNight);
           gl_FragColor = vec4(mix(c,fogColor,smoothstep(fogRange.x,fogRange.y,far)),alpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>

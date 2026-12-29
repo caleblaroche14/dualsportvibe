@@ -112,7 +112,7 @@ const drz400s: BikeSpec = {
     primary: 2.96, final: 2.933, gears: [2.285, 1.733, 1.375, 1.09, 0.863], efficiency: 0.87,
   },
   rider: { mass: 76, pos: [0.56, 1.18] },
-  colors: { main: 0xf2c200, accent: 0x1b2a52, trim: 0xf4f4f0, seat: 0x15171c, frame: 0x24262b, rim: 0xb9bcc2 },
+  colors: { main: 0x1a45cf, accent: 0xe0202a, trim: 0xf1f2ef, seat: 0x141518, frame: 0x24272e, rim: 0xc3c4c6 },
   sound: { pipeHz: 92, bark: 0.75, thump: 1.0 },
 };
 
@@ -146,7 +146,7 @@ const crf300l: BikeSpec = {
     primary: 2.807, final: 2.857, gears: [3.416, 2.25, 1.65, 1.35, 1.115, 0.925], efficiency: 0.87,
   },
   rider: { mass: 76, pos: [0.55, 1.13] },
-  colors: { main: 0xd3121b, accent: 0x16181d, trim: 0xf6f6f4, seat: 0x17181c, frame: 0x1d1f24, rim: 0x2a2c31 },
+  colors: { main: 0xdb1420, accent: 0x2350c4, trim: 0xf6f6f4, seat: 0x17181c, frame: 0x1d1f24, rim: 0x1c1d21 },
   sound: { pipeHz: 112, bark: 0.5, thump: 0.7 },
 };
 

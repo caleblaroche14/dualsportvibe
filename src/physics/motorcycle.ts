@@ -9,6 +9,7 @@ import { Drivetrain } from './drivetrain';
 import { stepTyre, type TyreResult, type TyreState } from './tyre';
 import { SPORT, RiderBrain, type Assists, type RiderInput } from './rider';
 import { approach, clamp, smoothstep } from './math';
+import { Damage } from './damage';
 
 const G = 9.81;
 const AIR = 1.2;
@@ -49,7 +50,7 @@ export class Wheel {
 
 interface BodyPoint { p: Vector3; r: number; crash: boolean }
 
-export type CrashReason = '' | 'Lowside' | 'Highside' | 'Went over the bars' | 'Looped out' | 'Hit the ground' | 'Hit a tree' | 'Hit a wall' | 'Hit a fence' | 'Hit a rock' | 'Hit a car' | 'Hit a truck' | 'Hit by a car' | 'Hit by a truck' | 'Landed too hard';
+export type CrashReason = '' | 'Lowside' | 'Highside' | 'Went over the bars' | 'Looped out' | 'Hit the ground' | 'Hit a tree' | 'Hit a wall' | 'Hit a fence' | 'Hit a rock' | 'Hit another rider' | 'Hit by another rider' | 'Hit a car' | 'Hit a truck' | 'Hit by a car' | 'Hit by a truck' | 'Landed too hard';
 
 /**
  * Motorcycle dynamics.
@@ -77,6 +78,9 @@ export class Motorcycle {
   rider = { pos: new Vector3(), vel: new Vector3(), attached: true };
   brain = new RiderBrain();
   assists: Assists = { ...SPORT };
+  /** What crashes have bent. Being set down doesn't fix it. */
+  readonly damage = new Damage();
+  private bent?: RiderInput;
 
   // derived each step, read by the rider, HUD, audio
   forwardSpeed = 0;
@@ -240,7 +244,9 @@ export class Motorcycle {
   }
 
   step(dt: number, input: RiderInput) {
-    const n = Math.max(1, Math.round(dt * SUBSTEPS_PER_SECOND));
+    this.damage.settle(!!this.crashed, dt);
+    const n = Math.max(1, Math.round(dt * SUBSTEPS_PER_SECOND)), pull = this.damage.pull;
+    if (pull) input = Object.assign((this.bent ??= { ...input }), input, { steer: clamp(input.steer + pull * smoothstep(1, 4, Math.abs(this.forwardSpeed)), -1, 1) }); // hands straight, wheel not
     for (let i = 0; i < n; i++) this.substep(dt / n, input);
   }
 
@@ -258,7 +264,7 @@ export class Motorcycle {
     R.extractBasis(fwd, up, right);
 
     this.measure();
-    const act = this.rider.attached ? this.brain.update(dt, this, input, this.assists) : IDLE;
+    const act = this.rider.attached ? this.brain.update(dt, this, input, this.assists) : IDLE, hurt = this.damage.any ? this.damage : undefined;
 
     F.set(0, -spec.mass * G, 0);
     T.set(0, 0, 0);
@@ -282,7 +288,7 @@ export class Motorcycle {
         pivot.copy(hub);
       }
 
-      const pen = this.findContact(w, axleL);
+      const pen = this.findContact(w, axleL) + (hurt && isFront ? hurt.hop * Math.sin(w.angle) : 0);
       const P = w.contact, N = w.normal;
       const force = _f.set(0, 0, 0);
       let load = 0;
@@ -318,10 +324,10 @@ export class Motorcycle {
       let spin = w.omega + (axleL.dot(_u.copy(P).sub(hub).cross(force)) * dt) / s.inertia * (load > 0 ? 1 : 0);
       if (load > 0) spin = approach(spin, 0, (w.surface.rolling * load * s.radius * dt) / s.inertia);
       if (!isFront) {
-        _drive.throttle = act.throttle; _drive.clutch = act.clutch; _drive.autoClutch = this.assists.autoClutch; _drive.blip = this.assists.autoShift; // the gearbox robot rev-matches, you have to do it yourself
+        _drive.throttle = act.throttle * (hurt ? hurt.power : 1); _drive.clutch = act.clutch; _drive.autoClutch = this.assists.autoClutch; _drive.blip = this.assists.autoShift; // the gearbox robot rev-matches, you have to do it yourself
         spin = this.drive.step(dt, spin, s.inertia, _drive);
       }
-      const brake = (isFront ? act.frontBrake : act.rearBrake) * s.maxBrake + 0.6;
+      const brake = (isFront ? act.frontBrake : act.rearBrake) * (hurt ? (isFront ? hurt.frontBrake : hurt.rearBrake) : 1) * s.maxBrake + 0.6;
       spin = approach(spin, 0, (brake * dt) / s.inertia);
       w.omega = spin;
       w.angle += spin * dt;
@@ -525,7 +531,8 @@ export class Motorcycle {
     const { world, R } = this;
     const obstacles = world.obstaclesNear?.(this.pos.x, this.pos.z), cars = !!world.traffic?.movers.length;
     if (cars) world.traffic!.advance(1 / SUBSTEPS_PER_SECOND);
-    for (const bp of this.bodyPoints) {
+    for (const [i, bp] of this.bodyPoints.entries()) {
+      this.spot = i;
       const p = _u.copy(bp.p).applyMatrix4(R).add(this.pos);
       const gap = p.y - world.heightAt(p.x, p.z) - bp.r;
       if (gap < 0) {
@@ -540,15 +547,19 @@ export class Motorcycle {
       if (cars) this.hitCars(_u.copy(bp.p).applyMatrix4(R).add(this.pos), bp.r);
     }
     if (cars) {
-      for (const w of this.wheels) this.hitCars(_u.copy(w.hub), w.spec.radius * 0.9);
+      for (const w of this.wheels) { this.spot = w === this.wheels[0] ? 14 : 15; this.hitCars(_u.copy(w.hub), w.spec.radius * 0.9); }
+      this.spot = -1;
       if (this.rider.attached) this.hitCars(_u.copy(this.rider.pos), 0.25);
     }
     if (obstacles?.length) {
-      for (const w of this.wheels) this.hitObstacles(obstacles, _u.copy(w.hub), w.spec.radius * 0.8, 3);
+      for (const w of this.wheels) { this.spot = w === this.wheels[0] ? 14 : 15; this.hitObstacles(obstacles, _u.copy(w.hub), w.spec.radius * 0.8, 3); }
+      this.spot = -1;
       if (this.rider.attached) this.hitObstacles(obstacles, _u.copy(this.rider.pos), 0.25, 3);
     }
   }
 
+  /** Which part of the bike is being tested against the world, for what a knock there breaks. */
+  private spot = -1;
   private hitObstacles(list: NonNullable<ReturnType<NonNullable<World['obstaclesNear']>>>, p: Vector3, r: number, minSpeed: number) {
     for (const o of list) {
       const dx = p.x - o.x, dz = p.z - o.z, d = Math.hypot(dx, dz);
@@ -565,13 +576,14 @@ export class Motorcycle {
       if (!boxHit(m, p.x, p.y, p.z, r, _hit)) continue;
       const n = _n.set(_hit[0], _hit[1], _hit[2]), v = this.pointVel(p, _v), own = -v.dot(n);
       v.x -= m.vx; v.z -= m.vz;
-      const closing = -v.dot(n), fn = Math.min(90000, Math.max(0, 110000 * Math.min(_hit[3], 0.6) + 1500 * closing));
+      const closing = -v.dot(n), fn = (m.rider ? 0.4 : 1) * Math.min(90000, Math.max(0, 110000 * Math.min(_hit[3], 0.6) + 1500 * closing));
       if (fn > this.impact) this.impact = fn;
+      if (this.spot >= 0) this.damage.hit(this.spot, fn, 1 / SUBSTEPS_PER_SECOND);
       const vt = v.addScaledVector(n, closing), s = vt.length(), f = _f.copy(n).multiplyScalar(fn);
       if (s > 1e-4) f.addScaledVector(vt, -(0.4 * fn * Math.min(1, s / 0.25)) / s);
       this.addForce(f, p);
       m.px -= f.x / SUBSTEPS_PER_SECOND; m.pz -= f.z / SUBSTEPS_PER_SECOND;
-      if (closing > 5 && _hit[1] === 0) this.crash(closing - own > Math.max(own, 0) ? (m.truck ? 'Hit by a truck' : 'Hit by a car') : m.truck ? 'Hit a truck' : 'Hit a car');
+      if (closing > 5 && _hit[1] === 0) this.crash(m.rider ? (closing - own > Math.max(own, 0) ? 'Hit by another rider' : 'Hit another rider') : closing - own > Math.max(own, 0) ? (m.truck ? 'Hit by a truck' : 'Hit by a car') : m.truck ? 'Hit a truck' : 'Hit a car');
     }
   }
 
@@ -580,6 +592,7 @@ export class Motorcycle {
     const vn = v.dot(n);
     const fn = Math.max(0, k * depth - c * vn);
     if (fn > this.impact) this.impact = fn;
+    if (this.spot >= 0) this.damage.hit(this.spot, fn, 1 / SUBSTEPS_PER_SECOND);
     const vt = v.addScaledVector(n, -vn);
     const s = vt.length();
     const f = _f.copy(n).multiplyScalar(fn);

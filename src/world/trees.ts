@@ -4,6 +4,8 @@ import { enhance } from '../graphics/materials';
 import { GFX, level, SIGHT } from '../graphics/settings';
 import type { Obstacle } from '../physics/world';
 import { mulberry } from './demoTrack';
+import { Forest4, type Block4 } from '../graphics/v4/forest';
+import { adopt, CARDS, photograph, TREES } from '../graphics/v4/trees';
 
 /** A kind of tree: how to grow one, and what it looks like from far away. Sizes in metres at scale 1. */
 interface Species {
@@ -313,7 +315,12 @@ export const KIND = Object.fromEntries(SPECIES.map((s, i) => [s.name, i])) as Re
 
 const CELL = 8, NONE: Obstacle[] = [];
 /** Every tree in a world, packed small, findable by place. */
+/** Boulders bigger than this are solid; the bike bumps over smaller ones. */
+export const SOLID = 0.95;
+export const rockOf = (d: ArrayLike<number>, o: number): Obstacle => ({ x: d[o], z: d[o + 1], r: d[o + 2] * 0.42, h: d[o + 2] * 0.42, rock: true });
 export class TreeSet {
+  /** Boulders in this set can be hit. */
+  solid = false;
   /** x, z, scale, turn, species, five numbers a tree. */
   data: Float32Array = new Float32Array(5 * 2000);
   count = 0;
@@ -363,7 +370,7 @@ export class TreeSet {
         if (seen.size > 4000) seen.clear();
         list = NONE;
         const made: Obstacle[] = [], d = this.data;
-        this.near((Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL, CELL, (i) => { const o = i * 5; if (SPECIES[d[o + 4]].trunk) made.push({ x: d[o], z: d[o + 1], r: SPECIES[d[o + 4]].trunk * d[o + 2], h: 6 }); });
+        this.near((Math.floor(x / CELL) + 0.5) * CELL, (Math.floor(z / CELL) + 0.5) * CELL, CELL, (i) => { const o = i * 5; if (SPECIES[d[o + 4]].trunk) made.push({ x: d[o], z: d[o + 1], r: SPECIES[d[o + 4]].trunk * d[o + 2], h: 6 }); else if (this.solid && d[o + 4] === KIND.boulder && d[o + 2] > SOLID) made.push(rockOf(d, o)); });
         if (made.length) list = made;
         seen.set(key, list);
       }
@@ -377,7 +384,15 @@ const NEAR = PHONE ? 75 : 165, BLOCK = 256, SHADE = 48;
 const nearBy = () => (GFX.on ? level.trees() : NEAR * SIGHT.detail), shadeBy = () => (GFX.on ? Math.min(level.shadowFar() * 0.8, level.trees()) : SHADE), closeBy = () => level.shadowFar() * 0.27 + 20;
 /** Most trees of one kind and shape that can stand at full detail. */
 const roomFor = () => Math.min(12000, Math.ceil(2400 * Math.max(1, (nearBy() / 200) ** 2)));
-interface Stand { set: TreeSet; heights: Float32Array; far: { mesh: THREE.InstancedMesh; x: number; z: number; list: number[] }[] }
+interface Stand { set: TreeSet; heights: Float32Array; far: ({ mesh?: THREE.InstancedMesh; round: boolean } & Block4)[] }
+/** V4's trees are loaded and photographed, ready to draw. */
+export const ready4 = () => GFX.next && TREES.ready && CARDS.count > 0;
+/** Finish V4's trees once they've loaded: kinds that weren't grown afresh join in with their older shapes, then each has its picture taken. */
+export function prepare4(gl: THREE.WebGLRenderer) {
+  if (!TREES.ready || CARDS.count) return;
+  SPECIES.forEach((sp, k) => { if (!TREES.near.has(sp.name)) for (const [to, near] of [[TREES.near, true], [TREES.mid, false]] as const) to.set(sp.name, Array.from({ length: sp.variants }, (_, v) => { const old = sp.fine ? sp.fine(k * 31 + v * 7 + 5, near) : sp.grow(k * 31 + v * 7 + 5); return adopt(old); })); });
+  photograph(gl, SPECIES.map((sp) => [sp.name, TREES.near.get(sp.name)!]));
+}
 /** Draws TreeSets: full trees around the viewer, simple shapes all the way out. */
 export class Forest {
   readonly group = new THREE.Group();
@@ -388,7 +403,7 @@ export class Forest {
   /** Of those, the ones V2's close, sharp shadow map needs. */
   private closest = new Map<THREE.InstancedMesh, number>();
   private first: number[] = [];
-  private stands = new Map<string, Stand>();
+  private stands = new Map<string, Stand>(); private v4?: Forest4;
   private pointed = farCone(); private round = farBall();
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide, map: foliagePicture(), alphaTest: 0.42 });
   private farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
@@ -449,18 +464,21 @@ export class Forest {
       if (this.stands.get(key) !== st) return; // dropped meanwhile
       for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } // shuffled, so thinning is even
       if (PHONE) list.length = Math.ceil(list.length * 0.6);
-      const [bx, bz, r] = k.split(',').map(Number), mesh = new THREE.InstancedMesh(r ? this.round : this.pointed, this.farMat, list.length);
-      list.forEach((i, a) => mesh.setColorAt(a, this.tint(set, i, this.c.set(SPECIES[d[i * 5 + 4]].far.color))));
-      const block = { mesh, list, x: (bx + 0.5) * BLOCK, z: (bz + 0.5) * BLOCK };
-      this.seat(st, block); st.far.push(block); this.group.add(mesh);
+      const [bx, bz, r] = k.split(',').map(Number), block: Stand['far'][number] = { round: !!r, list, x: (bx + 0.5) * BLOCK, z: (bz + 0.5) * BLOCK };
+      if (this.v4) this.v4.seat(st, block); else this.simple(st, block); st.far.push(block);
     }
     this.hole.value.x = 1e9;
+  }
+  /** One block of far trees as plain shapes, for the looks before V4. */
+  private simple(st: Stand, b: Stand['far'][number]) {
+    const d = st.set.data; b.mesh = new THREE.InstancedMesh(b.round ? this.round : this.pointed, this.farMat, b.list.length);
+    b.list.forEach((i, a) => b.mesh!.setColorAt(a, this.tint(st.set, i, this.c.set(SPECIES[d[i * 5 + 4]].far.color)))); this.seat(st, b); this.group.add(b.mesh);
   }
   remove(key: string) {
     const st = this.stands.get(key);
     if (!st) return;
     this.stands.delete(key);
-    for (const { mesh } of st.far) { this.group.remove(mesh); mesh.dispose(); }
+    for (const b of st.far) { if (b.mesh) { this.group.remove(b.mesh); b.mesh.dispose(); } this.v4?.drop(b); } this.v4?.refresh();
   }
   /** Every tree its own shade. */
   private tint(set: TreeSet, i: number, c: THREE.Color) { const t = set.data[i * 5 + 3], a = (t * 7.13) % 1, b = (t * 3.71) % 1; c.r *= 0.78 + a * 0.5; c.g *= 0.82 + a * 0.36; c.b *= 0.78 + b * 0.4; return c; }
@@ -471,19 +489,29 @@ export class Forest {
       const d = st.set.data, r = st.set.size / 2 + 300;
       if (x !== undefined && z !== undefined && (Math.abs(x - st.set.cx) > r || Math.abs(z - st.set.cz) > r)) continue;
       for (let i = 0; i < st.set.count; i++) st.heights[i] = this.ground.heightAt(d[i * 5], d[i * 5 + 1]);
-      for (const f of st.far) this.seat(st, f);
+      for (const f of st.far) { if (f.mesh) this.seat(st, f); if (f.card) this.v4?.seat(st, f); }
     }
+    this.v4?.refresh();
     this.hole.value.x = 1e9;
   }
   private seat({ set, heights }: Stand, { mesh, list }: Stand['far'][number]) {
+    if (!mesh) return;
     const d = set.data;
     list.forEach((i, a) => { const o = i * 5, f = SPECIES[d[o + 4]].far, s = d[o + 2]; mesh.setMatrixAt(a, this.m.compose(this.p.set(d[o], heights[i] - 0.3, d[o + 1]), this.q.setFromAxisAngle(UP, d[o + 3]), this.s.set(f.w * s, f.h * s, f.w * s))); });
     mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
   }
+  /** Swap between V4's trees and the older ones when the look changes, or V4's have just arrived. */
+  private hand() {
+    const want = ready4(); if (want === !!this.v4) return;
+    if (want) { for (const st of this.stands.values()) for (const b of st.far) if (b.mesh) { this.group.remove(b.mesh); b.mesh.dispose(); b.mesh = undefined; } for (const m of this.meshes()) { m.count = 0; m.visible = false; } this.v4 = new Forest4(SPECIES.map((s) => ({ name: s.name, low: !s.far.h })), this.stands); this.group.add(this.v4.group); }
+    else { this.v4!.dispose(); this.v4 = undefined; for (const m of this.meshes()) m.visible = true; for (const st of this.stands.values()) for (const b of st.far) this.simple(st, b); this.hole.value.x = 1e9; }
+  }
   update(cam: THREE.Vector3) {
+    this.hand(); if (this.v4) { this.v4.update(cam, this.see); return; }
     for (const st of this.stands.values()) for (const f of st.far) {
       // Thin the forest with distance: far off, some of the trees look like all of them.
       const d = Math.hypot(f.x - cam.x, f.z - cam.z);
+      if (!f.mesh) continue;
       f.mesh.visible = d < this.see + BLOCK * 0.7;
       f.mesh.count = Math.ceil(f.list.length * (d < this.from ? 1 : d > 1500 ? this.thin : 1 - ((1 - this.thin) * (d - this.from)) / (1500 - this.from)));
     }
@@ -510,7 +538,7 @@ export class Forest {
   }
   /** Look again, after the look or a dial changes. */
   look() {
-    this.hole.value.x = 1e9;
+    this.hole.value.x = 1e9; this.v4?.refresh(); if (GFX.next) return;
     if (this.room !== roomFor() || this.art !== GFX.art) { // other trees, or space for more of them
       const old = this.meshes(), all = this.room !== roomFor(); this.room = roomFor(); this.art = GFX.art;
       for (const m of all ? old : this.v2 ? [...this.v2[0], ...this.v2[1]] : []) { this.group.remove(m); m.geometry.dispose(); m.dispose(); this.closest.delete(m); this.shaded.delete(m); }
@@ -519,7 +547,7 @@ export class Forest {
     for (const m of this.meshes()) m.receiveShadow = GFX.on; }
   private meshes() { return this.v2 ? [...this.near, ...this.v2[0], ...this.v2[1]] : this.near; }
   dispose() {
-    for (const k of [...this.stands.keys()]) this.remove(k);
+    for (const k of [...this.stands.keys()]) this.remove(k); this.v4?.dispose(); this.v4 = undefined;
     for (const m of this.meshes()) { m.geometry.dispose(); m.dispose(); }
     this.pointed.dispose(); this.round.dispose();
     this.mat.map!.dispose(); this.fine?.dispose(); this.painted?.dispose(); this.mat.dispose(); this.farMat.dispose(); this.group.removeFromParent();

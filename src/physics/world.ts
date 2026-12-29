@@ -40,7 +40,7 @@ export interface Obstacle { x: number; z: number; r: number; h: number; wall?: b
 /** A solid box that moves: a car. Heading tx, tz; `parts` are from x, to x and height, along it. */
 export interface Mover {
   x: number; y: number; z: number; tx: number; tz: number; vx: number; vz: number;
-  half: number; parts: [number, number, number][]; mass: number; truck: boolean;
+  half: number; parts: [number, number, number][]; mass: number; truck: boolean; /** Someone else on a bike, who gives as much as you do. */ rider?: boolean;
   /** Push it has taken since its driver last looked (N s). */
   px: number; pz: number;
 }

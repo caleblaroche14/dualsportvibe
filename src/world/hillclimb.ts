@@ -1,9 +1,11 @@
 import { clamp, lerp, smoothstep } from '../physics/math';
 import type { Obstacle } from '../physics/world';
+import { SHORT_HILLS } from '../race/challenge';
 import type { Course, CourseSample, Gate } from '../race/course';
 import { makeNoise, mulberry, type Plant } from './demoTrack';
 import { courseOf, type Design } from './hillDesign';
 import { LAKE, type Cover, type Mountain, type Sample, type Stream } from './mountain';
+import { LANDS, woodAt } from './rough';
 import type { Terrain } from './terrain';
 import { KIND, TreeSet } from './trees';
 
@@ -61,11 +63,12 @@ export const inside = (q: number, a: number, b: number, ease: number) => smooths
 export const bestLine = (trouble: Trouble[]) => (q: number) => { let s = 0; for (const o of trouble) if (o.kind === 'shelf') s += o.side * (3 - o.half) * inside(q, o.from - 5, o.to + 3, 11); return s; };
 export const HILL = { base: BASE, half: HALF, top: TOP };
 
+export { SHORT_HILLS };
 /** Everything about a hill that's decided by its number alone. */
 export function planHill(seed: number): HillPlan {
   const rnd = mulberry(seed * 7919 + 13), noise = makeNoise(seed + 3);
   // ---- pitches that get steeper, with a flat spot after each, then the wall
-  const pieces: [number, number, boolean][] = [], count = 9 + Math.floor(rnd() * 3), hard = rnd();
+  const pieces: [number, number, boolean][] = [], count = seed > SHORT_HILLS ? 6 + Math.floor(rnd() * 2) : 9 + Math.floor(rnd() * 3), hard = rnd();
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);
     pieces.push([50 + rnd() * 38, 0.3 + 0.17 * t + (rnd() - 0.3) * 0.1 + hard * 0.04, false], [15 + rnd() * 8, 0.03 + rnd() * 0.03, true]);
@@ -271,6 +274,16 @@ export function buildHill(t: Terrain, what: number | HillPlan, draft?: 'live' | 
     const size = 0.6 + rnd() ** 1.5 * 0.65; if (keepOut(x, z, 3.2 + size * 1.6)) continue;
     trees.add(x, z, size, rnd() * 6.283, kind);
     const R = Math.ceil((1.3 + size) / CELL), ci = k % n, cj = Math.floor(k / n); for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) if (a * a + b * b <= R * R) { const u = ci + a, v = cj + b; if (u >= 0 && v >= 0 && u < n && v < n) taken[v * n + u] = 1; }
+  }
+  // The wild land thins the woods into glades and packs them into thickets. It has its own dice, so the hill itself never changes.
+  if (LANDS.version > 1 && draft !== 'live') {
+    const own = mulberry(seed + 4001); trees.finish(); trees.remove((x, z) => own() > woodAt(x, z).share * 0.9 + 0.1); for (let i = 0; i < trees.count; i++) { const o = i * 5, a = woodAt(trees.data[o], trees.data[o + 1]).age; trees.data[o + 2] *= keepOut(trees.data[o], trees.data[o + 1], 14) ? Math.min(1, a) : a; } // never closer in on the trail
+    for (let q = 0; q < 30000; q++) {
+      const near = own() < 0.5, z = near ? zOf(own() * (p.long + 160) - 100) : (own() * 2 - 1) * (HALF_MAP - 6), x = near ? X(z) + (own() < 0.5 ? -1 : 1) * (6 + 60 * own() ** 1.5) : (own() * 2 - 1) * (HALF_MAP - 6), k = idx(x, z), w = woodAt(x, z), a = own(), b = own(), c = own(); let r = own() * all, kind = theme.trees[0][0];
+      if ((draft && (Math.abs(x - X(z)) > DRAFT - 4 || z < zEnd + 4 || z > zStart - 4)) || taken[k] || wet[k] || heights[k] < LAKE + 0.5 || a > w.brush * Math.min(1, theme.thick + 0.15) * 0.8) continue;
+      for (const [e, s] of theme.trees) { kind = e; if ((r -= s) < 0) break; } const bush = b < 0.4; if (bush) kind = theme.name === 'desert' ? KIND.sage : KIND.bush; const size = bush ? 0.5 + c : 0.16 + c ** 1.6 * 0.34;
+      if (kind !== KIND.snag && !keepOut(x, z, bush ? 1.4 + size * 2 : 6)) { trees.add(x, z, size, own() * 6.283, kind); taken[k] = 1; }
+    }
   }
   /** Boulders are solid: `radius` metres across the middle. */
   const boulder = (x: number, z: number, r: number) => { const k = idx(x, z); if (wet[k] || heights[k] < LAKE - 0.5) return; plants.push({ x, z, scale: r * 1.9, rot: rnd() * 6.28, kind: 'rock' }); stones.push({ x, z, r: r * 0.85, h: r * 0.9, rock: true }); };

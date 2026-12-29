@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { rig } from './helpers';
+import { lap } from './lapper';
 import { HELP } from '../src/physics/rider';
-import { approach } from '../src/physics/math';
 import { Terrain } from '../src/world/terrain';
 import { buildMountain, DEPTH } from '../src/world/mountain';
 
@@ -54,44 +53,9 @@ describe('mountain loop', () => {
 });
 
 const bikes = [[0, 14], [1, 12], [2, 12]];
-/** Rides the trail and the right-hand lane of the road, slowing for corners, fords and crests, with only the player's controls. */
-function lap(bike: number, top: number) {
-  const { b, run } = rig(bike, t);
-  b.place(w.start.x, w.start.z, w.start.yaw);
-  let at = 0, bars = 0, lean = 0, cool = 0, done = 0, off = 0, fast = 0;
-  const log: string[] = [];
-  const lane = (p: { paved: boolean }) => (p.paved ? 1.8 : 0);
-  const pace = line.map((p, i) => {
-    let k = 0; for (let q = 0; q < 6; q++) { const a = line[(i + q) % n], c = line[(i + q + 3) % n]; k = Math.max(k, Math.abs(a.tx * c.tz - a.tz * c.tx) / 6); }
-    let crest = 1e-3; for (let q = -2; q < 3; q++) crest = Math.max(crest, (line[(i + q + n) % n].grade - line[(i + q + 4 + n) % n].grade) / 8);
-    return Math.min(top, Math.sqrt((p.paved ? 4.2 : bike === 2 ? 2.2 : 3) / Math.max(k, 1e-3)), Math.sqrt(7 / crest), fords.some((f) => Math.min(Math.abs(f - i), n - Math.abs(f - i)) < 10) ? 10 : 99);
-  });
-  for (let i = n * 2 - 1; i >= 0; i--) pace[i % n] = Math.min(pace[i % n], Math.sqrt(pace[(i + 1) % n] ** 2 + 2 * 1.4 * 2));
-  for (let s = 0; s < 3000 && done < n && !b.crashed; s += 0.25) run(0.25, (_, i, m) => {
-    for (;;) { const a = line[(at + 1) % n]; if ((m.pos.x - a.x) * a.tx + (m.pos.z - a.z) * a.tz < 0) break; at = (at + 1) % n; done++; }
-    const p = line[at], side = -(m.pos.x - p.x) * p.tz + (m.pos.z - p.z) * p.tx;
-    off = Math.max(off, Math.abs(side) - p.half); fast = Math.max(fast, m.speed);
-    const red = m.drive.spec.redline;
-    if ((cool -= 1 / 120) < 0) {
-      if (m.drive.rpm > red * 0.62 && m.drive.shift(1, m.wheels[1].omega)) cool = 0.7;
-      else if (m.drive.rpm < red * 0.27 && m.drive.gear > 1 && m.drive.shift(-1, m.wheels[1].omega)) cool = 0.7;
-    }
-    const v = Math.max(4, pace[at] * Math.max(0.5, Math.min(1, 1.3 - Math.abs(side - lane(p)) * 0.3))), e = v - m.forwardSpeed;
-    i.throttle = Math.min(bike === 2 ? 0.3 : 1, Math.max(0, (bike === 2 ? 0.08 : 0.2) + p.grade * 3 + e * (bike === 2 ? 0.08 : 0.25)));
-    const slow = Math.max(0, -e - 0.3); i.frontBrake = Math.min(0.32, slow * 0.2) * (Math.abs(m.lean) < 0.25 ? 1 : 0.4); i.rearBrake = Math.min(0.35, slow * 0.25);
-    // Look up the trail and lean for the curve that gets there.
-    const u = line[(at + Math.round((4.5 + m.speed * 1.05) / 2)) % n], dx = u.x - u.tz * lane(u) - m.pos.x, dz = u.z + u.tx * lane(u) - m.pos.z;
-    const need = (2 * (-dx * m.heading.z + dz * m.heading.x)) / (dx * dx + dz * dz);
-    lean = approach(lean, Math.max(-0.55, Math.min(0.55, Math.atan((m.speed ** 2 * need) / 9.81))), 2.2 / 120);
-    i.steer = bars = approach(bars, Math.max(-1, Math.min(1, lean / 0.7 + (lean - m.lean) * 0.8)), 8 / 120);
-  });
-  if (b.crashed) log.push(`crashed "${b.crashed}" at ${at} (${w.where(b.pos.x, b.pos.z)}, near ford ${fords.some((f) => Math.abs(f - at) < 15)}) ${b.speed.toFixed(0)} m/s`);
-  console.log(`> lap bike ${bike} top ${top}: ${done}/${n} samples, furthest from the middle ${off.toFixed(1)} m, fastest ${fast.toFixed(1)} m/s ${log}`);
-  return { done, crashed: b.crashed, off };
-}
 it.each(bikes)('bike %i rides the whole lap, streams and all, at up to %i m/s', (bike, top) => {
   HELP.torque = bike === 2 ? 0.6 : 0; // 200 hp on road tyres needs the slider on dirt
-  const r = lap(bike, top);
+  const r = lap(t, w, bike, top);
   HELP.torque = 0;
   expect(r.crashed).toBe(''); expect(r.done).toBeGreaterThanOrEqual(n); expect(r.off).toBeLessThan(1.5); // beyond the edge
 }, 150000);

@@ -14,8 +14,10 @@ import { Grass } from './grass';
 import { SUN } from './scenery';
 import type { Terrain } from './terrain';
 import { detailShader, TerrainMesh, type Patch } from './terrainMesh';
-import { Forest, SPECIES, TreeSet } from './trees';
+import { Forest, KIND, rockOf, SOLID, SPECIES, TreeSet } from './trees';
 import { Puddles } from './puddles';
+import { LANDS } from './rough';
+import { stoneMaterial, stoneMesh } from './stones';
 import type { Wheel } from '../physics/motorcycle';
 import { waterMaterial } from './water';
 
@@ -57,6 +59,7 @@ export class Pages {
   private near = new Map<number, Obstacle[]>();
   private off = () => {};
   private opened!: { ok: () => void; no: (e: Error) => void };
+  private stone = stoneMaterial();
   private waiting?: { x: number; z: number; ok: () => void };
   private live = false; private lastError = '';
 
@@ -70,7 +73,7 @@ export class Pages {
       this.opened = { ok, no };
       this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.hear(e.data);
       this.worker.onerror = () => no(new Error('Could not build that place'));
-      this.send({ open: this.req });
+      this.send({ open: this.req, wild: LANDS.version > 1 });
       setTimeout(() => no(new Error(this.lastError || 'The map servers took too long. Try again in a minute.')), 150000);
     });
   }
@@ -155,8 +158,11 @@ export class Pages {
       const m = new THREE.Mesh(g, this.water); m.renderOrder = 2; group.add(m);
     }
     t.mire.add(key, d.pools); const wet = this.puddles.mesh(d.pools); if (wet) group.add(wet);
+    // Stones in the trail, a square at a time, so only those close by are drawn.
+    const heaps = new Map<number, number[]>(); for (let i = 0; i < d.stones.length; i += 4) { const k = Math.floor(d.stones[i + 1] / 64) * 65536 + Math.floor(d.stones[i] / 64), l = heaps.get(k); if (l) l.push(...d.stones.subarray(i, i + 4)); else heaps.set(k, [...d.stones.subarray(i, i + 4)]); }
+    for (const l of heaps.values()) { const s = stoneMesh(Float32Array.from(l), (a, b) => t.heightAt(a, b), this.stone) as unknown as Page['fine'][number]; group.add(s); fine.push(s as never); }
     for (const q of d.masses) group.add(this.block(q));
-    for (const q of d.tall) group.add(this.block(q)); for (const q of fine) { q.geometry.computeBoundingSphere(); group.add(q); }
+    for (const q of d.tall) group.add(this.block(q)); for (const q of fine) if (!(q instanceof THREE.InstancedMesh)) { q.geometry.computeBoundingSphere(); group.add(q); }
     this.group.add(group);
     // Bring back what the player changed here.
     this.quiet = true;
@@ -178,7 +184,7 @@ export class Pages {
     const h = this.held.value[(p.pz & (SPAN - 1)) * SPAN + (p.px & (SPAN - 1))]; if (h.x === p.px && h.y === p.pz) h.set(1e9, 1e9);
     this.ground.dropPage(p.px * PAGE, p.pz * PAGE); this.forest.remove(key);
     p.mesh.dispose(); this.group.remove(p.group);
-    p.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    p.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); else if (o instanceof THREE.Mesh) o.geometry.dispose(); });
   }
   /** Copy a changed square out of the live ground. */
   private keep(e: Edit) {
@@ -199,7 +205,7 @@ export class Pages {
   get trouble() { return this.lastError; }
 
   /** Once a frame: keep the window round the bike and put new pages in place. */
-  update(x: number, z: number, eye: THREE.Vector3, dt: number, wheels?: Wheel[]) {
+  update(x: number, z: number, eye: THREE.Vector3, dt: number, wheels?: Wheel[], cam?: THREE.Camera) {
     const { t } = this, far = PAGE * 0.62;
     if (Math.abs(x - t.cx) > far || Math.abs(z - t.cz) > far) {
       const cx = Math.abs(x - t.cx) > far ? this.middle(x) : t.cx, cz = Math.abs(z - t.cz) > far ? this.middle(z) : t.cz, a = cx / PAGE - SPAN / 2, b = cz / PAGE - SPAN / 2;
@@ -210,8 +216,8 @@ export class Pages {
     if (Math.hypot(x - this.backAsked.x, z - this.backAsked.y) > 1800) this.askBack(x, z);
     this.work(BUDGET);
     this.water.uniforms.time.value += dt; this.puddles.update(dt, wheels);
-    for (const p of this.pages.values()) for (const m of p.fine) { const s = m.geometry.boundingSphere!; m.visible = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) < 420 * SIGHT.detail + s.radius; }
-    this.forest.update(eye); this.grass.update(eye, dt); this.ground.update(eye);
+    for (const p of this.pages.values()) for (const m of p.fine) { const low = m instanceof THREE.InstancedMesh, s = low ? m.boundingSphere! : m.geometry.boundingSphere!; m.visible = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) < (low ? 85 : 420) * SIGHT.detail + s.radius; }
+    this.forest.update(eye); this.grass.update(eye, dt, cam); this.ground.update(eye);
   }
   private work(ms: number) { const end = performance.now() + ms; while (this.jobs.length && performance.now() < end) if (this.jobs[0].next().done) this.jobs.shift(); }
   /** Redraw what sits on the ground, after an edit near a spot. */
@@ -240,7 +246,7 @@ export class Pages {
       const p = this.pages.get(k);
       if (!p) continue;
       const d = p.trees.data;
-      p.trees.near(mx, mz, 8, (q) => { const o = q * 5, r = SPECIES[d[o + 4]].trunk; if (r) list!.push({ x: d[o], z: d[o + 1], r: r * d[o + 2], h: d[o + 4] === BALE ? 1.4 : 6 }); });
+      p.trees.near(mx, mz, 8, (q) => { const o = q * 5, r = SPECIES[d[o + 4]].trunk; if (r) list!.push({ x: d[o], z: d[o + 1], r: r * d[o + 2], h: d[o + 4] === BALE ? 1.4 : 6 }); else if (LANDS.version > 1 && d[o + 4] === KIND.boulder && d[o + 2] > SOLID) list!.push(rockOf(d, o)); });
       const seen = new Set<number>();
       for (let v = Math.floor((mz - 6) / 16); v <= Math.floor((mz + 6) / 16); v++) for (let u = Math.floor((mx - 6) / 16); u <= Math.floor((mx + 6) / 16); u++) for (const q of p.wallsAt.get(v * 65536 + u) ?? []) {
         if (seen.has(q)) continue; seen.add(q);
@@ -292,7 +298,7 @@ export class Pages {
     if (!this.live) return;
     this.live = false; this.jobs = [];
     for (const [k, p] of [...this.pages]) this.drop(k, p);
-    this.ground.dispose(); this.forest.dispose(); this.grass.dispose(); this.water.dispose(); this.puddles.dispose(); this.paved.dispose(); this.built.dispose();
+    this.ground.dispose(); this.forest.dispose(); this.grass.dispose(); this.water.dispose(); this.puddles.dispose(); this.stone.dispose(); this.paved.dispose(); this.built.dispose();
     if (this.back) { this.back.geometry.dispose(); (this.back.material as THREE.Material).dispose(); }
     this.group.removeFromParent();
   }

@@ -3,6 +3,7 @@ import type { Motorcycle } from '../physics/motorcycle';
 import { PARTS } from '../physics/ragdoll';
 import type { World } from '../physics/world';
 import type { Pose } from './pose';
+import { PHONE } from '../phone';
 
 /** Camera views, in the order the button goes through them. Add a line here for a new one. Metres, degrees and radians. */
 /** The view you start with: first person. */
@@ -62,6 +63,7 @@ export class CameraRig {
       fwd.applyAxisAngle(_y, this.yaw - b.steer * 0.35);
       cam.up.copy(up);
       cam.lookAt(_v.copy(cam.position).add(fwd));
+      this.lift();
       this.fov(shot.fov + speed * 0.25, dt);
       return;
     }
@@ -102,8 +104,12 @@ export class CameraRig {
     cam.lookAt(_v.copy(this.focus).addScaledVector(this.dir, around ? 0.2 : 1.2).setY(this.focus.y + look));
     // A touch of roll sells the lean.
     if (!b.crashed) cam.rotateZ(-b.lean * (around ? 0 : 0.16));
+    this.lift();
     this.fov(fov + Math.min(speed * 0.45, 26), dt);
   }
+
+  /** On an upright phone the thumb controls take the bottom third, so tip down to bring the bike up above them. */
+  private lift() { if (PHONE && this.camera.aspect < 0.8) this.camera.rotateX(-Math.atan(0.17 * Math.tan((this.camera.fov * Math.PI) / 360))); }
 
   private fov(f: number, dt: number) {
     this.camera.fov += (Math.min(LENS.max, Math.max(LENS.min, f + LENS.wider)) - this.camera.fov) * Math.min(1, dt * 4);

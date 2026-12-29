@@ -2,7 +2,7 @@ import { POOL } from '../world/mire';
 import { Terrain } from '../world/terrain';
 import { groundPatch, pagePatches, type Patch } from '../world/terrainMesh';
 import type { Mass } from './buildings';
-import { APRON, PAGE, Region, type Road } from './build';
+import { APRON, PAGE, Region, SPRING_REACH, type Road } from './build';
 import { LAND, readCover } from './cover';
 import { CELL, dress, toneOf, type Sheet, type Skin } from './dress';
 import { DemTiles, resample } from './elevation';
@@ -16,10 +16,10 @@ import { roadStrips, type Strip } from './roadMesh';
 
 export interface PageData {
   px: number; pz: number; heights: Float32Array; surfaces: Uint8Array; patches: Patch[];
-  trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; tall: Mass[]; small: Mass[]; rails: Float32Array; water: Sheet; roads: Road[]; strips: Strip[]; pools: Float32Array;
+  trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; tall: Mass[]; small: Mass[]; rails: Float32Array; water: Sheet; roads: Road[]; strips: Strip[]; pools: Float32Array; stones: Float32Array;
 }
 export type FromWorker = { step: string } | { start: { x: number; z: number; yaw: number }; base: number } | { page: PageData } | { far: Patch; x: number; z: number; size: number } | { saved: number; of: number } | { error: string; fatal: boolean };
-export type ToWorker = { open: PlaceRequest } | { want: [number, number][] } | { far: [number, number, number] } | { rest: boolean };
+export type ToWorker = { open: PlaceRequest; /** Use the second land generator. */ wild?: boolean } | { want: [number, number][] } | { far: [number, number, number] } | { rest: boolean };
 const post = postMessage as (m: FromWorker, t?: Transferable[]) => void;
 
 const why = (e: unknown) => (e instanceof TypeError && /fetch|network|load failed/i.test(e.message) ? 'Could not reach the map servers. Check your connection.' : (e as Error).message);
@@ -32,7 +32,7 @@ class Place {
   private asked = new Map<string, Promise<void>>();
   private version = 0;
   private want: [number, number][] = []; private going = new Set<string>(); private done = new Set<string>();
-  constructor(readonly req: PlaceRequest) { this.f = new Frame(req); this.region = new Region(this.f); this.dem = new DemTiles(this.f); this.coarse = new DemTiles(this.f, 45); this.cover = new LandCover(this.f); }
+  constructor(readonly req: PlaceRequest, private wild = false) { this.f = new Frame(req); this.region = new Region(this.f, 0, wild); this.dem = new DemTiles(this.f); this.coarse = new DemTiles(this.f, 45); this.cover = new LandCover(this.f); }
 
   private tilesOver(b: Box) {
     const k = 2 ** TILE_ZOOM, out: [number, number][] = [];
@@ -82,6 +82,7 @@ class Place {
     ]);
     for (let v = -1; v !== this.version;) { v = this.version; await this.dem.along(this.region.pending(wide)); }
     if (!this.want.some((w) => w[0] === px && w[1] === pz)) return;
+    if (this.wild) { const R = 2 * SPRING_REACH + 60; await this.dem.cover(page[0] - R, page[1] - R, page[2] + R, page[3] + R); this.region.springs(page, this.dem.at); await this.dem.along(this.region.pending(wide)); }
     this.region.settle(wide, this.dem.at);
     if (!look && land.every((l) => l === LAND.none)) this.region.mark('wood', x0, z0, m, CELL, land, LAND.trees);
     const cover = readCover(m, land, look), g = this.region.ground(x0, z0, n, this.dem.patch(x0, z0, x0 + n, z0 + n), cover, CELL);
@@ -91,7 +92,7 @@ class Place {
     const roads = g.roads, strips = roadStrips(roads, t, page), patches = pagePatches(t, APRON);
     const heights = new Float32Array(PAGE * PAGE), surfaces = new Uint8Array(PAGE * PAGE);
     for (let j = 0; j < PAGE; j++) { const a = (j + APRON) * n + APRON; heights.set(g.heights.subarray(a, a + PAGE), j * PAGE); surfaces.set(g.surfaces.subarray(a, a + PAGE), j * PAGE); }
-    const out: PageData = { px, pz, heights, surfaces, patches, trees: d.trees, seats: d.seats, skin: d.skin, masses: d.masses, walls: d.walls, tall: d.side.tall, small: d.side.small, rails: d.side.rails, water: d.water, roads, strips, pools: mine(g.pools, page) };
+    const out: PageData = { px, pz, heights, surfaces, patches, trees: d.trees, seats: d.seats, skin: d.skin, masses: d.masses, walls: d.walls, tall: d.side.tall, small: d.side.small, rails: d.side.rails, water: d.water, roads, strips, pools: mine(g.pools, page), stones: mine(g.stones, page, 4) };
     post({ page: out }, buffers(out));
   }
 
@@ -135,7 +136,7 @@ class Place {
   }
 }
 /** The hollows whose middle is on this page. */
-function mine(p: Float32Array, b: Box) { const out: number[] = []; for (let o = 0; o < p.length; o += POOL) if (p[o] >= b[0] && p[o] < b[2] && p[o + 1] >= b[1] && p[o + 1] < b[3]) out.push(...p.subarray(o, o + POOL)); return new Float32Array(out); }
+function mine(p: Float32Array, b: Box, size = POOL) { const out: number[] = []; for (let o = 0; o < p.length; o += size) if (p[o] >= b[0] && p[o] < b[2] && p[o + 1] >= b[1] && p[o + 1] < b[3]) out.push(...p.subarray(o, o + size)); return new Float32Array(out); }
 /** Every typed array in a message, to hand over instead of copying. */
 function buffers(v: unknown, out = new Set<ArrayBuffer>()): ArrayBuffer[] {
   if (ArrayBuffer.isView(v)) { if (v.byteLength) out.add(v.buffer as ArrayBuffer); }
@@ -146,7 +147,7 @@ function buffers(v: unknown, out = new Set<ArrayBuffer>()): ArrayBuffer[] {
 let place: Place | undefined;
 onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
-  if ('open' in m) { place = new Place(m.open); place.open().catch((err) => post({ error: why(err), fatal: true })); }
+  if ('open' in m) { place = new Place(m.open, m.wild); place.open().catch((err) => post({ error: why(err), fatal: true })); }
   else if ('want' in m) place?.wants(m.want);
   else if ('rest' in m) { resting = m.rest; if (resting) place?.wants([]); }
   else place?.far(m.far[0], m.far[1], m.far[2]).catch(() => undefined);

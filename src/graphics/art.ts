@@ -10,11 +10,11 @@ export const lightsPhysical = () => THREE.ShaderChunk.lights_physical_pars_fragm
 
 /** Uses gNoise and gPuffs. Everything is looked up at full sharpness, so the seam behind the viewer never shows. */
 export const PAINTED_SKY = `
-  uniform sampler2D gPuffs;
+  uniform sampler2D gPuffs; uniform float gNext;
   vec3 gArtAir(vec3 v){
     float y = max(v.y, 0.), s = max(dot(v, gSun), 0.);
     vec3 c = mix(vec3(.60,.83,.93), vec3(.17,.50,.90), smoothstep(.0,.34,y)); c = mix(c, vec3(.045,.22,.66), smoothstep(.22,.95,y));
-    c = mix(c, vec3(.90,.93,.88), exp(-y*13.)*.75);
+    c = mix(c, vec3(.90,.93,.88), exp(-y*13.)*.75); if (gNext > .5) c = mix(vec3(dot(c, vec3(.3,.59,.11))), c, .76)*mix(vec3(.80,.86,.96), vec3(1.), smoothstep(0.,.35,y));
     c += vec3(1.,.72,.38)*(pow(s,4.)*.16 + pow(s,24.)*.28)*(1.-.4*y);
     vec3 dull = mix(vec3(.64,.72,.79), vec3(.36,.46,.60), smoothstep(0.,.5,y))*(1. - .66*gSkies.y);
     return mix(c, dull, max(gOver(), gSkies.z*.9)) + vec3(.55,.62,.85)*gFlash*(1.-.5*y);
@@ -28,7 +28,7 @@ export const PAINTED_SKY = `
     float d = (top - y)/max(high*.42,.001) + (p-.5)*2.1;
     vec2 L = vec2(sign(gSun.x*.0 + 1.)*.035, .055);
     float q = textureLod(gPuffs, uv + L, 0.).r*.62 + textureLod(gPuffs, uv*2. + .3 + L*2., 0.).r*.26 + textureLod(gPuffs, uv*5. + .7 + L*3., 0.).r*.12;
-    return vec2(smoothstep(.0,.10,d)*step(low + .012, top), clamp(.46 + (p-q)*3.6 + (y/max(top,.02) - .45)*.55, 0., 1.));
+    return vec2(smoothstep(.0, mix(.10,.42,gNext), d)*step(low + .012, top), clamp(.46 + (p-q)*3.6 + (y/max(top,.02) - .45)*.55, 0., 1.));
   }
   vec3 gArtSky(vec3 v){
     vec3 c = gArtAir(v); float y = max(v.y, 0.), s = max(dot(v, gSun), 0.), az = atan(v.z, v.x)/6.2831853, sunAz = atan(gSun.z, gSun.x)/6.2831853;
@@ -39,10 +39,10 @@ export const PAINTED_SKY = `
     // Drifting heaps overhead.
     vec2 lo = v.xz/(y+.16)*.36 + gMove*.5; float cover = textureLod(gNoise, lo*.42, 0.).r, p = textureLod(gPuffs, lo, 0.).r*.65 + textureLod(gPuffs, lo*2.7+.4, 0.).r*.35, k = (cover - .56 + gSkies.x*.22)*5.5 + (p-.5)*1.7;
     vec2 o = normalize(gSun.xz)*.03; float k2 = textureLod(gPuffs, lo + o, 0.).r*.65 + textureLod(gPuffs, lo*2.7+.4 + o*2., 0.).r*.35;
-    float a = smoothstep(.0,.16,k)*smoothstep(.20,.42,y); c = mix(c, mix(dim*1.06, lit, smoothstep(.25,.75, .62 + (p-k2)*3.2 - max(k-.5,0.)*.35)), a*.96);
+    float a = smoothstep(.0, mix(.16,.85,gNext), k)*smoothstep(.20,.42,y); c = mix(c, mix(dim*1.06, lit, smoothstep(.25-.15*gNext,.75+.2*gNext, .62 + (p-k2)*3.2 - max(k-.5,0.)*.35)), a*.96);
     // Two rows of tall cloud standing on the horizon, the further one paler.
-    vec2 b = gBank(az, y, 3., .21, .02, .30); c = mix(c, mix(gArtAir(vec3(v.x,.05,v.z)), mix(dim, lit, smoothstep(.30,.66,b.y)), .74), b.x*smoothstep(.0,.05,y));
-    b = gBank(az, y, 4., .63, .0, .17); c = mix(c, mix(dim, lit, smoothstep(.32,.64,b.y)), b.x*smoothstep(-.005,.07,y)*.97);
+    vec2 b = gBank(az, y, 3., .21, .02, .30); c = mix(c, mix(gArtAir(vec3(v.x,.05,v.z)), mix(dim, lit, smoothstep(.30-.18*gNext,.66+.22*gNext,b.y)), .74), b.x*smoothstep(.0,.05,y));
+    b = gBank(az, y, 4., .63, .0, .17); c = mix(c, mix(dim, lit, smoothstep(.32-.20*gNext,.64+.24*gNext,b.y)), b.x*smoothstep(-.005,.07,y)*.97);
     return mix(c, gArtAir(vec3(v.x, 0., v.z))*(1. + .25*y), smoothstep(0.,.8,gSkies.z)*(1. - .35*smoothstep(.2,1.,y)));
   }`;
 

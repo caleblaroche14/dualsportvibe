@@ -10,7 +10,8 @@ const COLOURS = [0xe8543f, 0x3f8fe8, 0x4fb84f, 0xb65fd6, 0xf08a1d, 0x25b5b0, 0xe
 export const colourOf = (id: number) => COLOURS[id % COLOURS.length];
 export const cssOf = (id: number) => `#${colourOf(id).toString(16).padStart(6, '0')}`;
 
-function tag(name: string, colour: string) {
+/** A name to float over someone. */
+export function tag(name: string, colour: string) {
   const c = document.createElement('canvas'), g = c.getContext('2d')!, font = "700 44px 'Avenir Next Condensed', 'Roboto Condensed', sans-serif";
   g.font = font; const w = Math.ceil(g.measureText(name).width) + 44; c.width = w; c.height = 68;
   g.fillStyle = 'rgb(20 18 14 / 0.72)'; g.beginPath(); g.roundRect(0, 0, w, 68, 12); g.fill(); g.fillStyle = colour; g.fillRect(12, 56, w - 24, 5);

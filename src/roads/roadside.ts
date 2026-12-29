@@ -5,10 +5,10 @@ import { seeded } from './character';
 import { LAND } from './cover';
 import { meets, type Box } from './osm';
 
-/** Poles, wires, fences, stone walls, guardrails and signs along the roads. `rails`: what a bike can hit, as x0, z0, x1, z1, height. */
+/** Poles, wires, fences, guardrails and signs along the roads. `rails`: what a bike can hit, as x0, z0, x1, z1, height. */
 export interface Roadside { tall: Mass[]; small: Mass[]; rails: Float32Array }
 type P3 = [number, number, number];
-const WOOD: P3 = [0.2, 0.145, 0.1], GREY: P3 = [0.33, 0.31, 0.28], STEEL: P3 = [0.42, 0.44, 0.46], WHITE: P3 = [0.78, 0.77, 0.73], BLACK: P3 = [0.03, 0.03, 0.035], YELLOW: P3 = [0.8, 0.5, 0.03], RED: P3 = [0.55, 0.04, 0.03], STONE: P3 = [0.33, 0.32, 0.3];
+const WOOD: P3 = [0.2, 0.145, 0.1], GREY: P3 = [0.33, 0.31, 0.28], STEEL: P3 = [0.42, 0.44, 0.46], WHITE: P3 = [0.78, 0.77, 0.73], BLACK: P3 = [0.03, 0.03, 0.035], YELLOW: P3 = [0.8, 0.5, 0.03], RED: P3 = [0.55, 0.04, 0.03];
 
 /** Collects boxes and quads in one drawable piece. */
 class Heap {
@@ -45,8 +45,6 @@ export function roadside(g: Ground, t: Terrain, region: Region, page: Box, land:
   const at = (x: number, z: number) => { const i = Math.round(x - x0), j = Math.round(z - z0); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
   /** Is this spot, `off` metres from its own road's edge, clear of other roads, water and houses? */
   const free = (x: number, z: number, off: number) => { const k = at(x, z); return k >= 0 && !taken[k] && g.gap[k] > off - 0.45 && g.surfaces[k] !== 5 && g.surfaces[k] !== 6 && !(g.level[k] > -1e9); };
-  /** Old farm walls run through the woods in New England, and along the lanes in Britain and Ireland. */
-  const walled = (lat > 41 && lat < 45.6 && lon > -74 && lon < -69) || (lat > 50 && lat < 59 && lon > -10.5 && lon < 2);
   const west = lon < -98 && lon > -125 && lat > 25;
   const box: Box = [page[0] - 60, page[1] - 60, page[2] + 60, page[3] + 60];
 
@@ -89,27 +87,22 @@ export function roadside(g: Ground, t: Terrain, region: Region, page: Box, land:
 
     for (const side of [-1, 1]) {
       const own = seeded(`${w.name}${w.id}${side}`), kind = own(), off = 2.2 + w.shoulder + own() * 2.6, step = 3, colour = 0.8 + own() * 0.5;
-      // ---- fences and walls, in stretches with gaps to ride through
+      // ---- fences, in stretches with gaps to ride through
       let run = 0, gap = own() * 90, last: { x: number; z: number; y: number } | undefined;
       for (let s = 1; w.rank <= 5 && s < end; s += step) {
         if (gap > 0) { gap -= step; last = undefined; if (gap <= 0) run = 60 + own() * 220; continue; }
         run -= step; if (run <= 0) { gap = 14 + own() * (own() < 0.4 ? 40 : 260); last = undefined; continue; }
-        const p = beside(s, off, side), lnd = land(p.x, p.z), trees = wooded(p.x, p.z), farm = lnd === LAND.crops || lnd === LAND.range;
-        const stone = walled && kind < 0.55 && (farm || trees > 0.3 || lnd === LAND.trees), fenced = farm && trees < 0.45 && w.rank >= 2;
-        if (!inPage(p.x, p.z) && !last || !(stone || fenced) || !free(p.x, p.z, off)) { last = undefined; continue; }
+        const p = beside(s, off, side), lnd = land(p.x, p.z), farm = lnd === LAND.crops || lnd === LAND.range;
+        const fenced = farm && w.rank >= 2 && wooded(p.x, p.z) < 0.45;
+        if (!inPage(p.x, p.z) && !last || !fenced || !free(p.x, p.z, off)) { last = undefined; continue; }
         const y = t.heightAt(p.x, p.z), here = { x: p.x, z: p.z, y };
         if (inPage(p.x, p.z)) {
           const h = heap('small', p.x, p.z), v = 0.8 + own() * 0.4, j = own();
-          if (stone) { // lichen-grey, uneven, tumbled here and there
-            const high = 0.45 + j * 0.4, wide = 0.34 + v * 0.1;
-            if (last && own() > 0.05) { const a: P3 = [last.x, last.y, last.z], b: P3 = [here.x, y, here.z]; for (let c = 0; c < 4; c++) { const f = (u: number, up: number): P3 => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u + up, a[2] + (b[2] - a[2]) * u]; const hh = high * (0.75 + own() * 0.45); h.bar(f(c / 4, hh / 2 - 0.1), f((c + 1) / 4, hh / 2 - 0.1), wide * (0.85 + own() * 0.4), hh + 0.2, shade(STONE, (0.6 + own() * 0.7) * colour)); } rails.push(last.x, last.z, here.x, here.z, high); }
-          } else {
-            const white = !west && kind > 0.86, wire = west || kind < 0.75, k = shade(white ? WHITE : wire ? GREY : WOOD, white ? 1 : v * colour), high = white ? 1.35 : 1.2;
-            h.post(here.x, y - 0.2, here.z, high + 0.2 + (wire ? j * 0.12 : 0), white ? 0.075 : 0.065, white ? 0.075 : 0.055, west && j < 0.6 ? shade(STEEL, 0.5) : k);
-            if (last) {
-              for (const u of wire ? [0.35, 0.65, 0.95, 1.15] : white ? [0.35, 0.75, 1.15] : [0.4, 0.78, 1.1]) { const a: P3 = [last.x, last.y + u, last.z], b: P3 = [here.x, y + u + (wire || white ? 0 : (own() - 0.5) * 0.14), here.z]; if (wire) h.quad([a[0], a[1] - 0.006, a[2]], [b[0], b[1] - 0.006, b[2]], [b[0], b[1] + 0.006, b[2]], [a[0], a[1] + 0.006, a[2]], shade(STEEL, 0.4), [0, 1, 0]); else h.bar(a, b, 0.045, white ? 0.14 : 0.1, k); }
-              rails.push(last.x, last.z, here.x, here.z, 1.1);
-            }
+          const white = !west && kind > 0.86, wire = west || kind < 0.75, k = shade(white ? WHITE : wire ? GREY : WOOD, white ? 1 : v * colour), high = white ? 1.35 : 1.2;
+          h.post(here.x, y - 0.2, here.z, high + 0.2 + (wire ? j * 0.12 : 0), white ? 0.075 : 0.065, white ? 0.075 : 0.055, west && j < 0.6 ? shade(STEEL, 0.5) : k);
+          if (last) {
+            for (const u of wire ? [0.35, 0.65, 0.95, 1.15] : white ? [0.35, 0.75, 1.15] : [0.4, 0.78, 1.1]) { const a: P3 = [last.x, last.y + u, last.z], b: P3 = [here.x, y + u + (wire || white ? 0 : (own() - 0.5) * 0.14), here.z]; if (wire) h.quad([a[0], a[1] - 0.006, a[2]], [b[0], b[1] - 0.006, b[2]], [b[0], b[1] + 0.006, b[2]], [a[0], a[1] + 0.006, a[2]], shade(STEEL, 0.4), [0, 1, 0]); else h.bar(a, b, 0.045, white ? 0.14 : 0.1, k); }
+            rails.push(last.x, last.z, here.x, here.z, 1.1);
           }
         }
         last = here;

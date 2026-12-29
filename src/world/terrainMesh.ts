@@ -1,3 +1,5 @@
+import { makeNoise } from './demoTrack';
+import { LANDS } from './rough';
 import * as THREE from 'three';
 import { enhance, GRAIN } from '../graphics/materials';
 import { SIGHT } from '../graphics/settings';
@@ -25,6 +27,10 @@ interface Chunk { cx: number; cz: number; x: number; z: number; mesh: THREE.Mesh
 export class TerrainMesh {
   readonly group = new THREE.Group();
   readonly material: THREE.MeshStandardMaterial;
+  /** Leaves gaps where dug ground is drawn instead. Only used near any, as gaps slow drawing down. */
+  private cut: THREE.MeshStandardMaterial;
+  /** Is there dug ground this close to a place? Set by Dig. */
+  static dug?: (x: number, z: number, r: number) => boolean;
   private chunks: Chunk[] = [];
   private indices = LODS.map((s) => buildIndex(CHUNK / s, s, CHUNK + 1));
   private farIndex = buildIndex(CHUNK / FAR, 1, CHUNK / FAR + 1);
@@ -41,6 +47,7 @@ export class TerrainMesh {
     this.ring = flat ? 0 : 260 * Math.max(1, t.cell); // flat ground has no detail to add
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
     this.material.onBeforeCompile = detailShader; enhance(this.material, 'ground');
+    this.cut = this.material.clone(); this.cut.userData = { key: 'cut' }; this.cut.onBeforeCompile = (s) => { detailShader(s); s.fragmentShader = `#define CUT\n${s.fragmentShader}`; }; enhance(this.cut, 'ground');
     const half = (CHUNK * t.cell) / 2;
     for (let cz = 0; cz < per; cz++) for (let cx = 0; cx < per; cx++) {
       const mesh = new THREE.Mesh(undefined, this.material);
@@ -63,7 +70,7 @@ export class TerrainMesh {
     this.off();
     for (const c of this.chunks) { c.far?.dispose(); c.near?.dispose(); }
     for (const b of this.blocks) b.mesh.geometry.dispose();
-    this.material.dispose();
+    this.material.dispose(); this.cut.dispose();
     this.group.removeFromParent();
   }
 
@@ -92,6 +99,7 @@ export class TerrainMesh {
       else if (d > ring * 1.3 && c.near) { c.near.dispose(); c.near = undefined; }
       this.show(c, d);
       c.mesh.visible = d < this.see + CHUNK * this.t.cell;
+      c.mesh.material = d < CHUNK * this.t.cell + 25 && TerrainMesh.dug?.(c.x, c.z, (CHUNK * this.t.cell) / 2) ? this.cut : this.material;
     }
     for (const b of this.blocks) {
       const d = Math.hypot(camera.x - b.x, camera.z - b.z), far = d > Math.max(620, 520 * SIGHT.detail) * this.t.cell;
@@ -151,7 +159,7 @@ export class TerrainMesh {
   }
 }
 
-const PAGE_CHUNKS = 16;
+const PAGE_CHUNKS = 16, EDGE = makeNoise(23), GAUSS = [0.35, 0.8, 1, 0.8, 0.35], W4 = [0, 0, 0, 0];
 /** Vertices of one piece of ground, ready to draw. */
 export interface Patch { pos: Float32Array; nor: Float32Array; col: Float32Array; /** Share of grass, dirt, sand and gravel at each point, for Graphics V2. */ kind: Uint8Array; /** Up close only: metres (x 256) from the middle of the dirt road here, its half width, 1 to 2 (x 256) by the colour of its earth, below 0 if it's gravel, and how muddy (x 256). */ lane?: Int16Array }
 /** All the far views of a 1024 m page: 16 x 16 chunks, then 4 x 4 blocks. `edge` is where the page starts in `t`. */
@@ -176,12 +184,23 @@ export function groundPatch(t: Terrain, i0: number, j0: number, step: number, ce
     const o = k * 3;
     pos[o] = t.toWorld(i, t.cx); pos[o + 1] = y - drop; pos[o + 2] = t.toWorld(j, t.cz);
     nor[o] = dx * l; nor[o + 1] = dy * l; nor[o + 2] = dz * l;
-    // Blend surface colour with neighbours so painted edges feather.
+    // Blend surface colour with neighbours so painted edges feather. The wild land wanders its borders and blends over three times the width.
+    const soft = LANDS.version > 1 && !far, wx = pos[o], wz = pos[o + 2];
     let r = 0, gg = 0, bb = 0;
     for (let q = 0; q < 5; q++) {
       const id = t.surfaces[at(i + (q === 1 ? 1 : q === 2 ? -1 : 0), j + (q === 3 ? 1 : q === 4 ? -1 : 0))], s = SURFACES[id].color;
       kinds![k * 4 + LAYER[id]] += 51;
       r += s[0]; gg += s[1]; bb += s[2];
+    }
+    if (soft) {
+      for (let q = 0; q < 4; q++) kinds![k * 4 + q] = 0;
+      const s0 = t.surfaces[at(i, j)]; let same = true; for (let b = -2; b <= 2 && same; b += 2) for (let a = -2; a <= 2; a += 2) if (t.surfaces[at(i + a, j + b)] !== s0) { same = false; break; }
+      if (same) kinds![k * 4 + LAYER[s0]] = 255;
+      else {
+        const u = EDGE(wx / 2.7, wz / 2.7, 2) * 1.9 / t.cell, v = EDGE(wx / 2.7 + 50, wz / 2.7, 2) * 1.9 / t.cell; let sum = 0; W4.fill(0);
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const g = GAUSS[a + 2] * GAUSS[b + 2]; W4[LAYER[t.surfaces[at(Math.round(i + a + u), Math.round(j + b + v))]]] += g; sum += g; }
+        W4[LAYER[s0]] += sum * 0.35; sum *= 1.35; for (let q = 0; q < 4; q++) kinds![k * 4 + q] = (W4[q] / sum) * 255;
+      }
     }
     // Bare earth shows through on steep faces.
     const kind = t.surfaces[at(i, j)], steep = clamp((0.86 - dy * l) * 5, 0, 0.75) * (kind === 0 ? 1 : 0.2);

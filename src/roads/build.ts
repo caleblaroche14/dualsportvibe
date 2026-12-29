@@ -4,6 +4,8 @@ import { seeded, type RoadStyle } from './character';
 import { LAND, type Cover } from './cover';
 import { resample, type Dem } from './elevation';
 import type { Frame } from './geo';
+import { BANKS, dish, hollow, roughen, type Plot } from '../world/rough';
+import { DEEP as WELL } from '../world/mire';
 import { boxOf, meets, parseOsm, type Area, type AreaKind, type Box, type Brook, type Building, type Element, type Way } from './osm';
 
 /** The ground is built in square pages this many metres across, one height a metre. */
@@ -28,7 +30,7 @@ export interface Road {
 }
 
 interface Line { way: Way; x: number[]; z: number[]; s: number[]; h: number[]; node: number[]; box: Box; done: boolean }
-interface Flow { brook: Brook; x: number[]; z: number[]; bed: number[] }
+interface Flow { brook: Brook; x: number[]; z: number[]; bed: number[]; /** Width against the usual at each point. 0: no water. */ wide?: number[] }
 
 /** A square of finished ground. Everything is n x n, from corner x0, z0, a metre apart. */
 export interface Ground {
@@ -41,6 +43,8 @@ export interface Ground {
   roads: Road[]; flows: Flow[];
   /** Hollows that fill when it rains: see `Mire`. */
   pools: Float32Array;
+  /** Stones set into the trails: x, z, radius, height. */
+  stones: Float32Array;
 }
 export const FAR_OFF = 99;
 
@@ -55,7 +59,47 @@ export class Region {
   private seen = new Set<string>();
   /** How many road ends meet at each node. */
   private uses = new Map<number, number>();
-  constructor(readonly f: Frame, /** Real elevation of height 0. */ public base = 0) {}
+  /** `wild`: the second land generator, with rough trails, and streams the map leaves out. */
+  constructor(readonly f: Frame, /** Real elevation of height 0. */ public base = 0, readonly wild = false) {}
+
+  private sprung = new Set<string>();
+  /**
+   * Maps only show the bigger streams. This finds the small ones: from a scatter of springs, water runs down the real slopes until
+   * it gathers in a fold of the land, and from there on it's a stream. The heights must be there for `REACH` metres round the box.
+   */
+  springs(box: Box, at: (x: number, z: number) => number) {
+    if (!this.wild) return;
+    const G = 190, far = SPRING_REACH + 40;
+    for (let j = Math.floor((box[1] - far) / G); j * G <= box[3] + far; j++) for (let i = Math.floor((box[0] - far) / G); i * G <= box[2] + far; i++) {
+      const id = `spring${i},${j}`; if (this.sprung.has(id)) continue; this.sprung.add(id);
+      const r = seeded(id); if (r() < 0.12) continue;
+      let x = (i + r()) * G, z = (j + r()) * G, dx = 0, dz = 0, run = 0; const turn = r() * 90, pts: [number, number][] = [], H = 6, E = 13;
+      for (let q = 0; q < SPRING_REACH / H; q++) {
+        const e = at(x + E, z), w = at(x - E, z), s = at(x, z + E), n = at(x, z - E), h = at(x, z), gx = (w - e) / (2 * E), gz = (n - s) / (2 * E), g = Math.hypot(gx, gz), fold = (e + w + s + n - 4 * h) / (E * E);
+        if (g < 0.006 && (pts.length || q > 6)) break; // it soaks away on the flat
+        if (!pts.length && fold > 0.0022 && g < 0.6) run = 1;
+        const k = 0.42 + Math.min(0.4, g * 3), bend = SOFT(q / 5 + turn, turn, 2) * 0.55, ux = dx * (1 - k) + (gx / (g || 1)) * k - dz * bend, uz = dz * (1 - k) + (gz / (g || 1)) * k + dx * bend, l = Math.hypot(ux, uz) || 1;
+        if (run) pts.push([x, z]);
+        dx = ux / l; dz = uz / l; x += dx * H; z += dz * H;
+      }
+      if (pts.length >= 14) this.brooks.push({ id, pts, river: false, half: 0.75 + r() * 0.75, box: boxOf(pts.flat()), made: true });
+    }
+  }
+  /** Where streams cross trails: distance along, how far the trail has to come down, over what length, and the stream. */
+  private fords(l: Line, flows: Flow[]) {
+    const out: { s: number; drop: number; r: number; x: number; z: number; bed: number; half: number }[] = [], w = l.way, end = l.s[l.s.length - 1];
+    if (!this.wild || w.rank > 2 || w.surface === TARMAC || w.bridge) return out;
+    for (const f of flows) if (!f.brook.river && meets(f.brook.box, l.box, 2)) for (let i = 0; i + 1 < f.x.length; i++) for (let q = 0; q + 1 < l.x.length; q++) {
+      const ax = l.x[q], az = l.z[q], bx = l.x[q + 1] - ax, bz = l.z[q + 1] - az, cx = f.x[i] - ax, cz = f.z[i] - az; if (Math.abs(cx) > 9 || Math.abs(cz) > 9) continue;
+      const dx = f.x[i + 1] - f.x[i], dz = f.z[i + 1] - f.z[i], det = bx * dz - bz * dx; if (Math.abs(det) < 1e-6) continue;
+      const u = (cx * dz - cz * dx) / det, v = (cx * bz - cz * bx) / det; if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+      const s = l.s[q] + (l.s[q + 1] - l.s[q]) * u, bed = f.bed[i] + (f.bed[i + 1] - f.bed[i]) * v, drop = bed - (l.h[q] + (l.h[q + 1] - l.h[q]) * u);
+      let room = Math.min(s, end - s, 46); l.node.forEach((id, k) => { if (id && (this.uses.get(id) ?? 0) >= 3) room = Math.min(room, Math.abs(l.s[k] - s)); });
+      const r = Math.min(room, 9 + Math.abs(drop) * 9); if (r < 7 || r < Math.abs(drop) * 5.5 || out.some((o) => Math.abs(o.s - s) < 12)) continue; // no room to dip: the stream goes under in a pipe
+      out.push({ s, drop, r, x: ax + bx * u, z: az + bz * u, bed, half: f.brook.half });
+    }
+    return out;
+  }
 
   add(elements: Element[]) {
     const o = parseOsm(elements, this.f), fresh = <T extends { id: string }>(list: T[]) => list.filter((e) => !this.seen.has(e.id) && !!this.seen.add(e.id));
@@ -85,7 +129,7 @@ export class Region {
   /** Build one square of ground. `cover` starts at the same corner, `cell` metres a square. */
   ground(x0: number, z0: number, n: number, dem: Dem, cover?: Cover, cell = 4): Ground {
     const heights = resample(dem, this.f, n, 1, x0, z0), surfaces = new Uint8Array(n * n), all: Box = [x0, z0, x0 + n - 1, z0 + n - 1];
-    const lines = this.lines.filter((l) => meets(l.box, all, 20)), flows = this.flows.filter((f) => meets(f.brook.box, all, 20));
+    const lines = this.lines.filter((l) => meets(l.box, all, 20)), flows = this.flows.filter((f) => meets(f.brook.box, all, 60)).sort((a, b) => +!!a.brook.made - +!!b.brook.made || (a.brook.id < b.brook.id ? -1 : 1)).map((f) => ({ ...f }));
 
     // ---- where the water is: mapped, or seen from above
     let sandy: Uint8Array | undefined;
@@ -99,14 +143,28 @@ export class Region {
     for (const w of flows) if (w.brook.river) sweep(w.x, w.z, x0, z0, n, w.brook.half, (k) => { wet[k] = 1; });
     for (let k = 0; k < heights.length; k++) heights[k] = (this.coast && wet[k] ? Math.max(0, heights[k]) : heights[k]) - this.base;
     const level = lakes(heights, wet, surfaces, n);
+    // Streams nobody mapped fade in at the spring, out where they soak away, and stop short of towns, bare rock and other water.
+    const owner = this.wild ? new Uint16Array(n * n) : undefined;
+    flows.forEach((w, f) => {
+      if (!w.brook.made) return; const m = w.x.length, own = seeded(w.brook.id)() * 97;
+      w.wide = w.x.map((x, i) => {
+        const a = Math.round(x - x0), b = Math.round(w.z[i] - z0), k = a >= 0 && b >= 0 && a < n && b < n ? b * n + a : -1, land = k >= 0 && cover ? cover.land[Math.min(cover.m - 1, (b / cell) | 0) * cover.m + Math.min(cover.m - 1, (a / cell) | 0)] : 0;
+        // Only what's right here decides, so squares built separately agree.
+        return (k >= 0 && (wet[k] || owner![k])) || land === LAND.built || land === LAND.bare || land === LAND.snow ? 0 : smoothstep(0, 9, i) * smoothstep(0, 7, m - 1 - i) * (0.7 + 0.5 * smoothstep(0, 60, i) + 0.3 * SOFT(i / 7, own, 1));
+      });
+      sweep(w.x, w.z, x0, z0, n, w.brook.half + 1.5, (k, _d, q) => { if (w.wide![q] > 0 && !owner![k]) owner![k] = f + 1; });
+    });
+    if (owner) flows.forEach((w, f) => { if (!w.brook.made && !w.brook.river) sweep(w.x, w.z, x0, z0, n, w.brook.half + 1.5, (k) => { owner[k] = f + 1; }); });
     for (const w of flows) if (!w.brook.river) {
-      const b = w.brook.half, near = new Map<number, number>();
-      sweep(w.x, w.z, x0, z0, n, b + 4, (k, d, q, t) => {
+      const near = new Map<number, number>();
+      sweep(w.x, w.z, x0, z0, n, w.brook.half * 1.5 + 4, (k, d, q, t) => {
+        const wide = w.wide ? w.wide[q] + (w.wide[q + 1] - w.wide[q]) * t : 1, b = w.brook.half * wide; if (wide < 0.08 || d >= b + 4) return;
         if (wet[k] || d >= (near.get(k) ?? Infinity)) return;
         near.set(k, d);
         const bed = w.bed[q] + (w.bed[q + 1] - w.bed[q]) * t, bank = d < b * 0.6 ? 0 : (d - b * 0.6) * (0.25 + d * 0.12);
         if (bed + bank < heights[k]) heights[k] = bed + bank;
         if (d < b * 0.85) surfaces[k] = STREAM; else if (d < b + 0.7 && surfaces[k] === 0) surfaces[k] = GRAVEL;
+        else if (this.wild && d < b + 2.4 && surfaces[k] === 0) { const v = BUMPS[(((k / n) | 0) + z0 & 255) * 256 + ((k % n) + x0 & 255)]; if (v > 0.1 + (d - b) * 0.12) surfaces[k] = GRAVEL; else if (v < -0.08 - (d - b) * 0.1) surfaces[k] = SOFTS; } // shingle here, wet mud there
       });
     }
 
@@ -115,14 +173,17 @@ export class Region {
 
     // ---- carve: every road pulls the ground to its grade, blending where roads meet
     const best = new Float32Array(n * n).fill(Infinity), bestH = new Float32Array(n * n), gap = new Float32Array(n * n).fill(FAR_OFF);
+    const dips = new Map(lines.map((l) => [l, this.fords(l, flows)]));
+    /** The trail's heights, brought down to the water at each ford. */
+    const bedOf = (l: Line) => { const f = dips.get(l)!; return f.length ? l.h.map((h, i) => { for (const o of f) { const d = Math.abs(l.s[i] - o.s); if (d < o.r) h += o.drop * Math.cos((d / o.r) * (Math.PI / 2)) ** 2; } return h; }) : l.h; };
     const sumW = new Float32Array(n * n), sumH = new Float32Array(n * n), hold = new Float32Array(n * n), top = new Uint8Array(n * n);
     for (const l of lines) {
-      const w = l.way, core = w.half + 0.6, reach = core + (w.rank >= 3 ? 9 : w.rank === 2 ? 5 : 2.5), touched: number[] = [];
+      const H = bedOf(l), w = l.way, core = w.half + 0.6, reach = core + (w.rank >= 3 ? 9 : w.rank === 2 ? 5 : 2.5), touched: number[] = [];
       sweep(l.x, l.z, x0, z0, n, Math.max(reach, w.half + 7), (k, d, q, t) => {
         if (d - w.half < gap[k]) gap[k] = d - w.half;
         if (d >= reach || d >= best[k]) return;
         if (best[k] === Infinity) touched.push(k);
-        best[k] = d; bestH[k] = l.h[q] + (l.h[q + 1] - l.h[q]) * t;
+        best[k] = d; bestH[k] = H[q] + (H[q + 1] - H[q]) * t;
       });
       const say = [0, 0.12, 0.4, 1, 1.6, 2.5, 3.5, 4][w.rank];
       for (const k of touched) {
@@ -135,6 +196,15 @@ export class Region {
         else if (w.shoulder && w.surface === TARMAC && !top[k] && surfaces[k] === 0 && d <= w.half + 0.35 + w.shoulder) surfaces[k] = w.shoulder > 0.9 ? GRAVEL : DIRT;
         best[k] = Infinity;
       }
+    }
+    for (const l of lines) for (const o of dips.get(l)!) { // the ford: a shallow, stony pan as wide as the trail
+      const R = l.way.half + 1.3 + o.half;
+      for (let j = Math.max(0, Math.ceil(o.z - z0 - R)); j <= Math.min(n - 1, o.z - z0 + R); j++) for (let i = Math.max(0, Math.ceil(o.x - x0 - R)); i <= Math.min(n - 1, o.x - x0 + R); i++) {
+        const k = j * n + i, d = Math.hypot(i + x0 - o.x, j + z0 - o.z) - BUMPS[((j + z0) & 255) * 256 + ((i + x0) & 255)] * 1.2; if (d > R || wet[k]) continue;
+        const want = o.bed - 0.05 + 0.35 * smoothstep(R * 0.55, R, d); heights[k] = sumW[k] > 0 ? heights[k] : Math.min(heights[k], want + 0.3); if (sumW[k] > 0) { sumH[k] = Math.min(sumH[k] / sumW[k], want) * sumW[k]; }
+        if (d < R * 0.72 && top[k] < 3) { surfaces[k] = STREAM; top[k] = top[k] || 1; hold[k] = Math.max(hold[k], 0.9); if (!sumW[k]) { sumW[k] = 1; sumH[k] = o.bed; } } else if (surfaces[k] !== STREAM && top[k] < 3) surfaces[k] = GRAVEL;
+      }
+      for (const f of flows) if (!f.brook.river) f.x.forEach((x, i) => { const d = Math.hypot(x - o.x, f.z[i] - o.z); if (d < R + 3 && Math.abs(f.bed[i] - o.bed) < 0.6) { f.wide ??= f.x.map(() => 1); f.wide[i] = Math.max(f.wide[i], ((R * 0.95) / f.brook.half) * (1 - smoothstep(R * 0.4, R + 3, d))); } });
     }
     const dirt = cover && smoother(cover.dirt, cover.m, cell), hard = cover && smoother(cover.hard, cover.m, cell);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -149,18 +219,24 @@ export class Region {
       }
     }
     settleJunctions(lines, this.uses, heights, hold, n, x0, z0);
-    const pools: number[] = [];
-    for (const l of lines) if (l.way.mud && !l.way.bridge) this.muddy(l, x0, z0, n, heights, surfaces, top, pools, cover, cell);
-    return { x0, z0, n, heights, surfaces, gap, level, roads: this.pieces(lines, x0, z0, n), flows, pools: new Float32Array(pools) };
+    const pools: number[] = [], stones: number[] = [], trail = (l: Line) => l.way.rank <= 2 && l.way.surface !== TARMAC && !l.way.bridge;
+    if (this.wild) for (const l of lines) if (trail(l)) {
+      const w = l.way, H = bedOf(l), end = l.s[l.s.length - 1], apart = dips.get(l)!.map((o) => o.s), joints = l.node.flatMap((id, i) => (id && (this.uses.get(id) ?? 0) >= 3 ? [l.s[i]] : [])), r = seeded(w.id)();
+      stones.push(...roughen({ x0, z0, n, heights, surfaces }, { x: l.x, z: l.z, s: l.s, h: H, half: w.half }, { id: w.id, bad: clamp((w.legal ? 0.62 : w.rank === 1 ? 0.6 : 0.42) + (r - 0.5) * 0.7, 0.12, 1), ours: (k) => top[k] === w.rank && !wet[k],
+        free: (s) => { let v = smoothstep(0, 7, Math.min(s, end - s)); for (const j of joints) v = Math.min(v, smoothstep(5, 13, Math.abs(s - j))); for (const f of apart) v = Math.min(v, smoothstep(4, 9, Math.abs(s - f))); return v; } }));
+    }
+    for (const l of lines) if ((l.way.mud || (this.wild && l.way.rank <= 3 && l.way.surface !== TARMAC)) && !l.way.bridge) this.muddy(l, x0, z0, n, heights, surfaces, top, pools, cover, cell, bedOf(l), dips.get(l)!.map((o) => o.s));
+    if (this.wild) this.seeps({ x0, z0, n, heights, surfaces }, pools, gap, wet, cover, cell);
+    return { x0, z0, n, heights, surfaces, gap, level, roads: this.pieces(lines, x0, z0, n), flows, pools: new Float32Array(pools), stones: new Float32Array(stones) };
   }
 
   /**
    * Most of a trail is firm. It goes soft in random stretches, more likely where it dips or runs level and water can't get
    * away, and the lowest of those hold a mud hole that fills when it rains. The same whichever page is built first.
    */
-  private muddy(l: Line, x0: number, z0: number, n: number, heights: Float32Array, surfaces: Uint8Array, top: Uint8Array, pools: number[], cover?: Cover, cell = 4) {
-    const w = l.way, end = l.s[l.s.length - 1], rnd = seeded(w.id), shift = rnd() * 1000, at = (s: number) => { let a = 0, b = l.s.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (l.s[c] <= s) a = c; else b = c; } return a; };
-    const h = (s: number) => { s = clamp(s, 0, end); const i = at(s), t = clamp((s - l.s[i]) / (l.s[i + 1] - l.s[i] || 1), 0, 1); return l.h[i] + (l.h[i + 1] - l.h[i]) * t; };
+  private muddy(l: Line, x0: number, z0: number, n: number, heights: Float32Array, surfaces: Uint8Array, top: Uint8Array, pools: number[], cover?: Cover, cell = 4, lh = l.h, fords: number[] = []) {
+    const wild = this.wild, w = { ...l.way, mud: wild ? Math.max(l.way.mud, l.way.rank <= 2 ? 0.7 : 0.15) : l.way.mud }, end = l.s[l.s.length - 1], rnd = seeded(w.id), shift = rnd() * 1000, at = (s: number) => { let a = 0, b = l.s.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (l.s[c] <= s) a = c; else b = c; } return a; };
+    const h = (s: number) => { s = clamp(s, 0, end); const i = at(s), t = clamp((s - l.s[i]) / (l.s[i + 1] - l.s[i] || 1), 0, 1); return lh[i] + (lh[i + 1] - lh[i]) * t; };
     const dry = (k: number) => { if (!cover) return false; const land = cover.land[Math.min(cover.m - 1, (Math.floor(k / n) / cell) | 0) * cover.m + Math.min(cover.m - 1, ((k % n) / cell) | 0)]; return land === LAND.bare || land === LAND.none; };
     /** Above 0 the ground is soft here. */
     const soft = (s: number) => {
@@ -178,29 +254,45 @@ export class Region {
     for (let s = 12 + rnd() * 25; s < end - 12;) {
       const r1 = rnd(), r2 = rnd(), r3 = rnd(), next = s + 26 + r3 * 40; let S = s;
       for (let q = -10; q <= 10; q += 2) if (soft(s + q) > soft(S)) S = clamp(s + q, 10, end - 10);
-      s = next;
-      if (soft(S) < 0.06) continue;
-      let hl = 3 + r1 * 6 * (0.5 + w.mud / 2);
+      s = wild ? Math.max(s, S) + 9 + r3 * (w.rank > 2 ? 60 : 24) : next;
+      // Now and then one is a proper pond: hub deep or worse, and there's no way round.
+      const deep = wild && w.rank <= 2 && r2 * 7.7 % 1 < 0.13 && soft(S) > -0.02;
+      if (soft(S) < (wild ? -0.16 : 0.06) && !deep) continue;
+      let hl = deep ? 5.2 + r1 * 2.6 : wild ? 1.7 + r1 * r1 * 6.5 : 3 + r1 * 6 * (0.5 + w.mud / 2);
+      if (fords.some((f) => Math.abs(f - S) < hl + 12)) continue;
       const fall = (H: number) => { let lo = Infinity, hi = -Infinity; for (let q = -H; q <= H; q += 1) { const v = h(S + q); lo = Math.min(lo, v); hi = Math.max(hi, v); } return [lo, hi - lo]; };
       while (hl > 2.4 && fall(hl)[1] > 0.34) hl *= 0.8;
-      const [lip, drop] = fall(hl);
-      if (drop > 0.34 || l.node.some((id, i) => id && (this.uses.get(id) ?? 0) >= 3 && Math.abs(l.s[i] - S) < hl + 7)) continue;
-      const wide = w.half + 0.2 + r2 * 0.7, depth = Math.min(0.48, 0.14 + hl * 0.045) * (0.8 + r2 * 0.35), i = at(S), a = at(S - hl), b = at(S + hl) + 1, cx = l.x[i], cz = l.z[i], L = Math.hypot(l.x[b] - l.x[a], l.z[b] - l.z[a]) || 1, dx = (l.x[b] - l.x[a]) / L, dz = (l.z[b] - l.z[a]) / L;
-      if (cx < x0 - 12 || cz < z0 - 12 || cx > x0 + n + 12 || cz > z0 + n + 12) continue;
+      const [low, drop] = fall(hl), lip = low + (wild ? drop * 0.4 : 0);
+      if ((deep && (hl < 4.4 || drop > 0.34)) || drop > 0.34 || l.node.some((id, i) => id && (this.uses.get(id) ?? 0) >= 3 && Math.abs(l.s[i] - S) < hl + 7)) continue;
+      const wide = deep ? w.half + 0.9 + r2 : wild ? Math.min(w.half + 0.2 + r2 * 0.7, hl * 1.1) : w.half + 0.2 + r2 * 0.7, depth = deep ? WELL + 0.04 + r1 * 0.24 : Math.min(0.48, wild ? 0.06 + hl * 0.055 : 0.14 + hl * 0.045) * (0.8 + r2 * 0.35), i = at(S), a = at(S - hl), b = at(S + hl) + 1, cx = l.x[i], cz = l.z[i], L = Math.hypot(l.x[b] - l.x[a], l.z[b] - l.z[a]) || 1, dx = (l.x[b] - l.x[a]) / L, dz = (l.z[b] - l.z[a]) / L;
+      const M = wild ? Math.max(hl, wide) * BANKS + 1 : hl + 2, out = wild ? 15 : 12;
+      if (cx < x0 - out || cz < z0 - out || cx > x0 + n + out || cz > z0 + n + out) continue;
       let blocked = false; const cut: [number, number, number][] = [];
-      for (let j = Math.max(0, Math.floor(cz - z0 - hl - 2)); j <= Math.min(n - 1, cz - z0 + hl + 2); j++) for (let u = Math.max(0, Math.floor(cx - x0 - hl - 2)); u <= Math.min(n - 1, cx - x0 + hl + 2); u++) {
+      for (let j = Math.max(0, Math.floor(cz - z0 - M)); j <= Math.min(n - 1, cz - z0 + M); j++) for (let u = Math.max(0, Math.floor(cx - x0 - M)); u <= Math.min(n - 1, cx - x0 + M); u++) {
         const px = u + x0 - cx, pz = j + z0 - cz, e = Math.hypot((px * dx + pz * dz) / hl, (pz * dx - px * dz) / wide), k = j * n + u;
-        if (e >= 1.35) continue;
+        if (e >= (wild ? BANKS : 1.35)) continue;
+        if (e >= 1.35) { if (!wetland(k) && top[k] <= w.rank) cut.push([k, e, 0]); continue; }
         if (wetland(k) || top[k] > w.rank || (dry(k) && !w.legal)) { blocked = true; break; }
         cut.push([k, e, 0]);
       }
       if (blocked || !cut.length) continue;
       for (const [k, e] of cut) {
         // Down to a flat bottom inside, up to at least the lip round the edge, so it can hold water.
-        if (e < 1) heights[k] = Math.min(heights[k], lip - depth * smoothstep(1, 0.35, e)); else heights[k] = Math.max(heights[k], lip + 0.02 * (1.35 - e));
+        if (wild) { heights[k] = dish(heights[k], e, lip, depth); if (e >= 1.35) continue; }
+        else if (e < 1) heights[k] = Math.min(heights[k], lip - depth * smoothstep(1, 0.35, e)); else heights[k] = Math.max(heights[k], lip + 0.02 * (1.35 - e));
         surfaces[k] = e < 1.02 ? MUD : surfaces[k] === 0 ? 0 : SOFTS;
       }
       pools.push(cx, cz, dx, dz, hl, wide, lip, depth);
+    }
+  }
+
+  /** Standing water in the woods and meadows: shallow pools wherever the ground is level enough to hold them. */
+  private seeps(p: Plot, pools: number[], gap: Float32Array, wet: Uint8Array, cover?: Cover, cell = 4) {
+    const { x0, z0, n, surfaces } = p, G = 34;
+    for (let j = Math.floor(z0 / G); j * G < z0 + n; j++) for (let i = Math.floor(x0 / G); i * G < x0 + n; i++) {
+      const r = seeded(`seep${i},${j}`), x = (i + r()) * G, z = (j + r()) * G, a = 1.8 + r() ** 2 * 4.2, b = a * (0.55 + r() * 0.45), q = r() * 6.283, d = 0.16 + 0.05 * a; if (r() > 0.55 + 0.6 * SOFT(x / 130, z / 130 + 60, 2)) continue;
+      const u = Math.floor((x - x0) / cell), v = Math.floor((z - z0) / cell); if (cover && (u < 0 || v < 0 || u >= cover.m || v >= cover.m || !DAMP.has(cover.land[v * cover.m + u]))) continue;
+      hollow(p, pools, x, z, Math.cos(q), Math.sin(q), a, b, d, (k) => surfaces[k] === 0 && gap[k] > 1.5 && !wet[k]);
     }
   }
 
@@ -242,7 +334,9 @@ export class Region {
   }
 }
 
-const MUD = 7, SOFTS = 8, SOFT = makeNoise(11);
+const MUD = 7, SOFTS = 8, SOFT = makeNoise(11), DAMP = new Set<number>([LAND.trees, LAND.range, LAND.wet, LAND.none]);
+/** Longest an unmapped stream is followed (m). */
+export const SPRING_REACH = 640;
 
 /** Gentle unevenness, repeating every 256 m. */
 const BUMPS = (() => {

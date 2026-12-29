@@ -26,7 +26,7 @@ export type Box = [x0: number, z0: number, x1: number, z1: number];
 export type AreaKind = 'wood' | 'water' | 'field' | 'grass' | 'scrub' | 'bare' | 'sand' | 'built';
 /** A mapped patch of ground. `seg` is loose outline segments [x0, z0, x1, z1, ...]; filled even-odd, so holes just work. */
 export interface Area { id: string; kind: AreaKind; seg: number[]; box: Box; needles?: boolean }
-export interface Brook { id: string; pts: [number, number][]; half: number; river: boolean; box: Box }
+export interface Brook { id: string; pts: [number, number][]; half: number; river: boolean; box: Box; /** Worked out from the slopes, not on the map. */ made?: boolean }
 export interface Building { id: string; pts: [number, number][]; height: number; kind: string; box: Box }
 export interface OsmData { ways: Way[]; areas: Area[]; brooks: Brook[]; buildings: Building[]; coast: boolean }
 

@@ -1,5 +1,6 @@
 import { clamp, smoothstep } from '../physics/math';
 import { makeNoise } from '../world/demoTrack';
+import { woodAt } from '../world/rough';
 import type { Terrain, Tone } from '../world/terrain';
 import { KIND, SPECIES } from '../world/trees';
 import { boxAround, raise, type Mass } from './buildings';
@@ -51,7 +52,7 @@ export function parcelAt(x: number, z: number) {
 
 /** Put everything on a square of ground. Only what stands inside `page` is kept, so pages never repeat each other. */
 export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefined, region: Region, page: Box): Dress {
-  const { n, x0, z0 } = g, { m } = cover, { lat, lon } = region.f.origin, k = (x: number, z: number) => Math.round(z - z0) * n + Math.round(x - x0);
+  const wild = region.wild, { n, x0, z0 } = g, { m } = cover, { lat, lon } = region.f.origin, k = (x: number, z: number) => Math.round(z - z0) * n + Math.round(x - x0);
   const inPage = (x: number, z: number) => x >= page[0] && x < page[2] && z >= page[1] && z < page[3];
   const land = (x: number, z: number) => cover.land[clamp(Math.floor((z - z0) / CELL), 0, m - 1) * m + clamp(Math.floor((x - x0) / CELL), 0, m - 1)];
 
@@ -122,19 +123,38 @@ export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefine
   scatter(SPACING, 1, (x, z, q, rnd) => {
     let d = canopy(x - x0, z - z0) / 255; const age = patches(x / 120 + 200, z / 120, 2);
     // A soft photo can't show clearings and thickets, so they're filled in.
-    if (!look?.sharp) d *= clamp(0.95 + patches(x / 95, z / 95 + 300, 2) * 1.3, 0.12, 1.15);
+    const w = wild ? woodAt(x, z) : undefined; // a sharp photo already shows most of it
+    if (w) d = Math.min(1, d * (look?.sharp ? 0.45 + 0.55 * w.share : w.share)); else if (!look?.sharp) d *= clamp(0.95 + patches(x / 95, z / 95 + 300, 2) * 1.3, 0.12, 1.15);
     if (rnd() > d || taken[q] || g.surfaces[q] > 2 || g.level[q] > -1e9) return;
     const y = t.heightAt(x, z), kind = pick(x, z, q, y + base, rnd), sp = SPECIES[kind];
     // Trees in the open spread out; dry country and high ground keep them small.
-    const size = (0.68 + rnd() ** 1.5 * 0.7) * clamp(1.02 + age * 0.75, 0.62, 1.42) * (d < 0.4 ? 0.85 : 1) * (1 - 0.62 * arid) * (1 - 0.35 * smoothstep(1700, 2500, (y + base) * (Math.abs(lat) > 40 ? 1.15 : 0.8)));
+    const size = (0.68 + rnd() ** 1.5 * 0.7) * (w ? w.age : clamp(1.02 + age * 0.75, 0.62, 1.42)) * (d < 0.4 ? 0.85 : 1) * (1 - 0.62 * arid) * (1 - 0.35 * smoothstep(1700, 2500, (y + base) * (Math.abs(lat) > 40 ? 1.15 : 0.8)));
     if (kind === KIND.giant && rnd() > 0.45) return;
     if (g.gap[q] < (kind === KIND.spruce || kind === KIND.fir ? 0.9 + 0.55 * sp.far.w * size : 1.7 + sp.trunk * size) + (kind === KIND.giant ? 0.9 : 0)) return;
     put(x, z, size, rnd() * 6.283, kind);
   });
+  if (wild) {
+    // Young growth: saplings packed into thickets, and leaning in along the edges of the wood, so it doesn't end like a wall.
+    scatter(2.7, 7, (x, z, q, rnd) => {
+      const r = rnd(), d = canopy(x - x0, z - z0) / 255; if (d < 0.07 || r > 0.62 || taken[q] || g.surfaces[q] > 0 || g.level[q] > -1e9 || g.gap[q] < 1.3) return;
+      const w = woodAt(x, z), edge = smoothstep(0.07, 0.25, d) * (1 - smoothstep(0.35, 0.7, d)), side = 1 - smoothstep(2, 7, g.gap[q]); if (r > (0.42 * w.brush * smoothstep(0.1, 0.5, d) + 0.16 * edge + 0.07 * side * d) * (1 - 0.7 * arid)) return;
+      const y = t.heightAt(x, z), bush = rnd() < 0.42, kind = bush ? (arid > 0.4 ? KIND.sage : KIND.bush) : pick(x, z, q, y + base, rnd), size = bush ? 0.5 + rnd() * 1.1 : 0.16 + rnd() ** 1.6 * 0.3;
+      if (kind === KIND.giant || kind === KIND.snag || (!bush && g.gap[q] < 0.9 + 0.6 * SPECIES[kind].far.w * size)) return; put(x, z, size, rnd() * 6.283, kind);
+    });
+    // Rocks and brush keep to the streams.
+    for (const f of g.flows) if (!f.brook.river) f.x.forEach((X, i) => {
+      if (f.wide && f.wide[i] < 0.1) return; const rnd = dice(Math.round(X * 4), Math.round(f.z[i] * 4), 41), a = Math.max(0, i - 1), b = Math.min(f.x.length - 1, i + 1), dx = f.x[b] - f.x[a], dz = f.z[b] - f.z[a], l = Math.hypot(dx, dz) || 1, half = f.brook.half * (f.wide?.[i] ?? 1);
+      for (let c = 0; c < 4; c++) { const e = rnd(), off = (rnd() < 0.5 ? -1 : 1) * (c < 2 ? half * (0.3 + 1.1 * e) : half + 0.8 + e * 3), al = (rnd() - 0.5) * 5, x = X - (dz / l) * off + (dx / l) * al, z = f.z[i] + (dx / l) * off + (dz / l) * al, s = rnd(), what = rnd(); if (!inPage(x, z) || g.gap[k(x, z)] < 0.7 || g.gap[k(x, z)] < s * 1.2 || taken[k(x, z)]) continue;
+        if (c < 2 ? what < 0.6 : what < 0.35) put(x, z, 0.3 + s ** 2.2 * 1.7, rnd() * 6.283, KIND.boulder); else if (c > 1 && what < 0.62 && arid < 0.5) put(x, z, 0.6 + s * 0.8, rnd() * 6.283, KIND.bush); }
+    });
+  }
   scatter(5.5, 2, (x, z, q, rnd) => {
     if (taken[q] || g.surfaces[q] > 2 || g.level[q] > -1e9 || g.gap[q] < 1.2) return;
     const d = canopy(x - x0, z - z0) / 255, l = land(x, z), r = rnd(), steep = 1 - up(x, z);
     const rock = (l === LAND.bare ? 0.1 : 0.006) + smoothstep(0.12, 0.35, steep) * 0.16, crag = patches(x / 60 + 90, z / 60, 2), hedge = l === LAND.crops && parcelAt(x, z), hedged = hedge && hedge.edge < 3.2 && hedge.hedge > 0.55, scrub = hedged ? 0.75 : l === LAND.crops ? 0.004 : l === LAND.built ? 0.06 : l === LAND.range ? 0.16 + arid * 0.3 : l === LAND.bare ? 0.05 + arid * 0.1 : l === LAND.wet ? 0.3 : 0.05 + d * 0.16;
+    if (wild && l !== LAND.crops && l !== LAND.built) { // outcrops: a big one with its rubble round it, more of them on steep and stony ground
+      const c = patches(x / 34 + 510, z / 34, 2), v = smoothstep(0.26, 0.46, c + steep * 0.35); if (r < 0.02 + 0.3 * v) { const s = 0.35 + rnd() ** 2.6 * (1 + 4.6 * v); if (g.gap[q] > 0.5 + s * 0.6) return put(x, z, s, rnd() * 6.283, KIND.boulder); }
+    }
     if (hedged && rnd() < 0.24 && g.gap[q] > 4) return put(x, z, 0.55 + rnd() * 0.5, rnd() * 6.283, pick(x, z, q, t.heightAt(x, z) + base, rnd));
     if (r < rock + (crag > 0.42 && l !== LAND.crops && l !== LAND.built ? (crag - 0.42) * 1.1 : 0)) return put(x, z, 0.5 + rnd() ** 3 * (crag > 0.42 ? 5.5 : 3.4), rnd() * 6.283, KIND.boulder);
     if (r < rock + scrub) put(x, z, (0.6 + rnd() * 0.9) * (arid > 0.4 ? 0.8 : 1), rnd() * 6.283, arid > 0.4 ? KIND.sage : KIND.bush);
@@ -164,7 +184,7 @@ export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefine
     grow[c * 4 + 3] = 255 * clamp(p ? p.flower : l === LAND.built ? 0.03 : (l === LAND.range ? 0.35 : 0.12) * lush * Math.max(0.1, 1 + patches(x / 48, z / 48 + 700, 1) * 3), 0, 1);
   }
   const side = roadside(g, t, region, page, land, (x, z) => canopy(x - x0, z - z0) / 255, taken);
-  return { side, trees: Float32Array.from(trees), seats: Float32Array.from(seats), skin: { x0, z0, m, tint, grow }, masses: quarters.map((q) => q.mass).filter((q) => q.pos.length), walls, water: surface(g, t, page), houses: houses.length };
+  return { side, trees: Float32Array.from(trees), seats: Float32Array.from(seats), skin: { x0, z0, m, tint, grow }, masses: quarters.map((q) => q.mass).filter((q) => q.pos.length), walls, water: surface(g, t, page, region.wild), houses: houses.length };
 }
 
 /** Houses for built-up land with streets but no mapped buildings. */
@@ -196,8 +216,14 @@ function invent(g: Ground, cover: Cover, look: Look | undefined, mapped: Buildin
   return out;
 }
 
+/** A stream with a point every metre or so, for water that follows every step in its bed. */
+function finer(f: Ground['flows'][number]) {
+  const x: number[] = [], z: number[] = [], bed: number[] = [], wide: number[] = [], N = f.x.length;
+  for (let i = 0; i < N; i++) { const j = Math.min(N - 1, i + 1), m = i < N - 1 ? Math.max(1, Math.round(Math.hypot(f.x[j] - f.x[i], f.z[j] - f.z[i]) / 1.3)) : 1, a = f.wide?.[i] ?? 1, b = f.wide?.[j] ?? 1; for (let q = 0; q < m; q++) { const u = q / m; x.push(f.x[i] + (f.x[j] - f.x[i]) * u); z.push(f.z[i] + (f.z[j] - f.z[i]) * u); bed.push(f.bed[i] + (f.bed[j] - f.bed[i]) * u); wide.push(a + (b - a) * u); } }
+  return { brook: f.brook, x, z, bed, wide };
+}
 /** The drawn water: a sheet over ponds, lakes and rivers, and a ribbon down each stream. */
-function surface(g: Ground, t: Terrain, page: Box): Sheet {
+function surface(g: Ground, t: Terrain, page: Box, wild: boolean): Sheet {
   const pos: number[] = [], flow: number[] = [], idx: number[] = [], S = 4, at = new Map<number, number>(), { n } = g;
   const a0 = page[0] - g.x0, b0 = page[1] - g.z0, Q = (page[2] - page[0]) / S;
   const level = (i: number, j: number) => { // a dry corner borrows the level of the water next to it
@@ -219,17 +245,18 @@ function surface(g: Ground, t: Terrain, page: Box): Sheet {
     if (a >= 0 && b >= 0 && c >= 0) idx.push(a, c, b);
     if (b >= 0 && c >= 0 && d >= 0) idx.push(b, c, d);
   }
-  for (const f of g.flows) {
-    if (f.brook.river) continue;
+  for (const run of g.flows) {
+    if (run.brook.river) continue;
+    const f = wild ? finer(run) : run;
     const w = f.brook.half * 0.95; let last = -1, along = 0;
     for (let i = 0; i < f.x.length; i++) {
-      const x = f.x[i], z = f.z[i], a = Math.max(0, i - 1), b = Math.min(f.x.length - 1, i + 1), dx = f.x[b] - f.x[a], dz = f.z[b] - f.z[a], l = Math.hypot(dx, dz) || 1;
+      const x = f.x[i], z = f.z[i], lie = wild ? t.heightAt(x, z) : 0, a = Math.max(0, i - 1), b = Math.min(f.x.length - 1, i + 1), W = w * (f.wide?.[i] ?? 1), dx = f.x[b] - f.x[a], dz = f.z[b] - f.z[a], l = Math.hypot(dx, dz) || 1;
       along += i ? Math.hypot(x - f.x[i - 1], z - f.z[i - 1]) : 0;
       if (x < page[0] - 4 || z < page[1] - 4 || x > page[2] + 4 || z > page[3] + 4) { last = -1; continue; }
       const k = Math.round(z - g.z0) * n + Math.round(x - g.x0);
-      if (g.level[k] === g.level[k] || t.heightAt(x, z) > f.bed[i] + 0.8) { last = -1; continue; } // joined a lake, or runs under a road
+      if (W < 0.12 || g.level[k] === g.level[k] || t.heightAt(x, z) > f.bed[i] + 0.8) { last = -1; continue; } // joined a lake, or runs under a road
       const here = pos.length / 3;
-      for (const o of [-w, 0, w]) { pos.push(x - (dz / l) * o, streamLevel(f.bed[i]), z + (dx / l) * o); flow.push(o, along, clamp((f.bed[a] - f.bed[b]) / l, 0, 1), 1); }
+      for (const o of [-W, 0, W]) { const X = x - (dz / l) * o, Z = z + (dx / l) * o, up = wild ? Math.max(streamLevel(f.bed[i]), lie + 0.07) : streamLevel(f.bed[i]); pos.push(X, wild && o ? Math.min(up, t.heightAt(X, Z) + 0.03) : up, Z); flow.push(o, along, clamp((f.bed[a] - f.bed[b]) / l, 0, 1), 1); }
       if (last >= 0) for (const c of [0, 1]) idx.push(last + c, last + c + 1, here + c, last + c + 1, here + c + 1, here + c);
       last = here;
     }

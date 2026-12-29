@@ -2,8 +2,10 @@ import { clamp, lerp, smoothstep } from '../physics/math';
 import type { Road } from '../roads/build';
 import { makeNoise, mulberry, type Plant } from './demoTrack';
 import type { Hill } from './hillclimb';
+import { DEEP } from './mire';
+import { hollow, roughen, woodAt, type Plot } from './rough';
 import type { Terrain } from './terrain';
-import { SPECIES, TreeSet } from './trees';
+import { KIND, SPECIES, TreeSet } from './trees';
 
 export const MOUNTAIN_NAME = 'Mountain trail';
 const CELLS = 4096, STEP = 2, STREAM = 6, GRAVEL = 3, WATER = 5, DIRT = 1, TARMAC = 4;
@@ -30,6 +32,8 @@ const REACH = 44;
 const SIDES = { east: { swing: 0.92, grade: 0.115, seed: 3 }, west: { swing: 0.86, grade: 0.108, seed: 8 } };
 /** Where the streams rise: angle round the mountain (0 = east, + = south) and distance from the top. */
 const SPRINGS: [number, number][] = [[-0.42, 330], [0.3, 420], [Math.PI + 0.38, 360], [Math.PI - 0.24, 300], [Math.PI / 2 + 0.12, 620]];
+/** And more of them on the wild mountain. */
+const WILD_SPRINGS: [number, number][] = [...SPRINGS, [-0.72, 560], [0.02, 640], [0.62, 760], [Math.PI + 0.66, 700], [Math.PI + 0.06, 760], [Math.PI - 0.58, 620]];
 
 export interface Sample { x: number; z: number; tx: number; tz: number; h: number; grade: number; bank: number; section: number; half: number; paved: boolean }
 export interface Stream { x: number[]; z: number[]; bed: number[]; /** Half width to draw the water, wider at fords. */ wide: number[] }
@@ -45,6 +49,8 @@ export interface Mountain {
   /** Road sample index of each stream crossing. */
   fords: number[];
   start: { x: number; z: number; yaw: number };
+  /** Hollows that hold water (see `Mire`), and stones to ride over: x, z, radius, height. */
+  pools?: Float32Array; stones?: Float32Array;
   /** Set when this is a random hillclimb instead. */
   hill?: Hill;
   /** Name of the stretch of road at a point, or undefined off the road. */
@@ -123,7 +129,8 @@ function smoothRing(v: number[], reach: number) {
   return v.map((_, i) => { let s = 0, w = 0; for (let k = -reach; k <= reach; k++) { const a = 1 - Math.abs(k) / (reach + 1); s += a * v[(i + k + n) % n]; w += a; } return s / w; });
 }
 
-export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
+/** `wild`: the second land generator. Same mountain and the same route, but rough, wet and with far more varied woods. */
+export function buildMountain(t: Terrain, seed = 5, wild = false): Mountain & { road: Road } {
   t.reset(CELLS, 1);
   const { n, heights, surfaces } = t, noise = makeNoise(seed), half = CELLS / 2;
 
@@ -154,7 +161,7 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
   const ground = (x: number, z: number) => heights[clamp(Math.round(z + half), 0, n - 1) * n + clamp(Math.round(x + half), 0, n - 1)];
 
   // ---- streams: roll downhill from each spring to the lake
-  const streams: Stream[] = SPRINGS.map(([angle, far], q) => {
+  const streams: Stream[] = (wild ? WILD_SPRINGS : SPRINGS).map(([angle, far], q) => {
     const s: Stream = { x: [], z: [], bed: [], wide: [] };
     let x = PEAK.x + far * Math.cos(angle), z = PEAK.z + far * Math.sin(angle), dx = Math.cos(angle), dz = Math.sin(angle), bed = Infinity;
     for (let i = 0; i < 1700 && z < half - 4; i++) {
@@ -289,6 +296,27 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
     else if (wet[k] < BED + 2.2 && surfaces[k] === 0) surfaces[k] = GRAVEL;
   }
 
+  // ---- wear and weather: the trail breaks up, and water stands wherever it can
+  const pools: number[] = [], stones: number[] = [], plot: Plot = { x0: -half, z0: -half, n, heights, surfaces };
+  if (wild) {
+    const a0 = line.findIndex((p) => p.paved), a1 = line.reduce((a, p, i) => (p.paved ? i : a), a0), onTrail = (k: number) => owner[k] >= 0 && !line[owner[k]].paved;
+    for (const [from, to] of [[0, a0 - 1], [a1 + 1, m - 1]]) {
+      const run = line.slice(from, to + 1), len = (run.length - 1) * STEP, wets = fords.filter((f) => f >= from && f <= to).map((f) => (f - from) * STEP);
+      const free = (s: number) => { let v = smoothstep(0, 26, Math.min(s, len - s)); for (const f of wets) v = Math.min(v, smoothstep(9, 17, Math.abs(s - f))); return v; };
+      stones.push(...roughen(plot, { x: run.map((p) => p.x), z: run.map((p) => p.z), s: run.map((_, i) => i * STEP), h: run.map((p) => p.h), half: TRAIL }, { id: `mountain${from ? 'west' : 'east'}`, bad: 0.8, free, ours: onTrail }));
+      const r = mulberry(seed + 900 + from);
+      for (let s = 30 + r() * 20; s < len - 20;) {
+        const a = r(), b = r(), c = r(), big = c < 0.12, long = big ? 5.5 + a * 3 : 1.7 + a * a * 5, at = Math.round(s / STEP); s += 13 + r() * 36; let i = at;
+        for (let q = -8; big && q <= 8; q++) if (run[at + q] && Math.abs(run[at + q].grade) < Math.abs(run[i].grade)) i = at + q; // the big ones find the flattest place nearby
+        const p = run[i]; if (free(i * STEP) < 1 || Math.abs(p.grade) > (big ? 0.085 : 0.09)) continue;
+        if (hollow(plot, pools, p.x, p.z, p.tx, p.tz, long, big ? TRAIL + 0.9 + b : Math.min(TRAIL + 0.3 + b * 0.6, long * 1.1), big ? DEEP + 0.04 + b * 0.2 : 0.06 + long * 0.055 + b * 0.04, (k) => surfaces[k] !== STREAM && surfaces[k] !== WATER)) s += long * 2;
+      }
+    }
+    const r = mulberry(seed + 950); // and in the woods
+    for (let q = 0; q < 9000; q++) { const x = (r() * 2 - 1) * (half - 30), z = (r() * 2 - 1) * (half - 30), a = 1.8 + r() ** 2 * 4.5, turn = r() * 6.283, deep = 0.18 + 0.05 * a; if (z < PEAK.z + 30 && Math.abs(x) < 330) continue; /* Summit Drop comes down here, and must be the same for everyone */ hollow(plot, pools, x, z, Math.cos(turn), Math.sin(turn), a, a * 0.75, deep, (k) => surfaces[k] === 0 && (owner[k] < 0 || away[k] > line[owner[k]].half + 2) && wet[k] > BED + 4 && heights[k] > LAKE + 0.6); }
+    for (let k = 0; k < wet.length; k++) if (wet[k] < BED + 4.5 && surfaces[k] === 0) { const v = noise((k % n) / 4, Math.floor(k / n) / 4 + 70, 2) - (wet[k] - BED - 2) * 0.14; if (v > 0.08) surfaces[k] = GRAVEL; else if (v < -0.45) surfaces[k] = 8; } // ragged banks
+  }
+
   // ---- names, and what grows where
   line.forEach((p, i) => { p.section = p.paved ? 0 : p.h > 640 ? 1 : p.h > 520 ? 2 : (p.h > 360 ? 3 : p.h > 180 ? 4 : 5) + (i > m / 2 ? 3 : 0); });
   const patches = makeNoise(seed + 70), y = (k: number) => heights[k], idx = (x: number, z: number) => clamp(Math.round(z + half), 0, n - 1) * n + clamp(Math.round(x + half), 0, n - 1);
@@ -298,7 +326,7 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
   const taken = new Uint8Array(n * n);
   for (let k = 0; k < taken.length; k++) {
     const o = owner[k];
-    if ((o >= 0 && away[k] < line[o].half + (line[o].paved ? 2.6 : 1.1)) || wet[k] < BED + 1.4 || heights[k] < LAKE + 0.5) taken[k] = 1;
+    if ((o >= 0 && away[k] < line[o].half + (line[o].paved ? 2.6 : 1.1)) || wet[k] < BED + 1.4 || heights[k] < LAKE + 0.5 || (wild && surfaces[k] === 7)) taken[k] = 1;
   }
   const claim = (x: number, z: number, room: number) => {
     const R = Math.ceil(room), ci = Math.round(x + half), cj = Math.round(z + half);
@@ -323,8 +351,9 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
     const k = idx(x, z);
     if (taken[k]) return;
     const h = y(k), wood = (1 - meadow(x, z)) * (1 - smoothstep(560, 625, h));
-    if (rnd() > wood) return;
-    const kind = pick(x, z, h), sp = SPECIES[kind], size = (0.7 + rnd() ** 1.5 * 0.75) * (1 - 0.45 * smoothstep(440, 620, h));
+    const w = wild ? woodAt(x, z) : undefined;
+    if (rnd() > (w ? wood * w.share : wood)) return;
+    const kind = pick(x, z, h), sp = SPECIES[kind], size = (0.7 + rnd() ** 1.5 * 0.75) * (w ? w.age : 1) * (1 - 0.45 * smoothstep(440, 620, h));
     // Low boughs would hang across the trail, so those trees stand further back.
     if (!clear(k, (kind === SPRUCE || kind === FIR ? 0.9 + 0.55 * sp.far.w * size : 1.9 + sp.trunk * size) + (kind === GIANT ? 0.9 : 0))) return;
     trees.add(x, z, size, rnd() * 6.283, kind);
@@ -336,6 +365,21 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
     plantTree(p.x - p.tz * d + p.tx * a, p.z + p.tx * d + p.tz * a);
   }
   for (let i = 0; i < 230000; i++) plantTree((rnd() * 2 - 1) * half, (rnd() * 2 - 1) * half);
+  if (wild) { // young growth in the thickets, and brush along the edges and the trail
+    const young = (x: number, z: number, more: number) => {
+      if (Math.abs(x) > half - 6 || Math.abs(z) > half - 6) return; const k = idx(x, z), h = y(k), a = rnd(), b = rnd(), c = rnd(); if (taken[k] || h > 600) return;
+      const w = woodAt(x, z), open = meadow(x, z); if (a > (0.8 * w.brush + more) * (1 - 0.85 * open) + 1.6 * open * (1 - open)) return;
+      const bush = b < 0.45, kind = bush ? KIND.bush : pick(x, z, h), size = bush ? 0.5 + c * 1.1 : 0.16 + c ** 1.6 * 0.32; if (kind === GIANT || kind === SNAG || !clear(k, bush ? 0.5 : 0.6 + 0.55 * SPECIES[kind].far.w * size)) return;
+      trees.add(x, z, size, rnd() * 6.283, kind); claim(x, z, bush ? 0.8 : 0.9);
+    };
+    for (const p of line) for (let q = 0; q < 9; q++) { const d = (p.half + 0.8 + 34 * rnd() ** 1.7) * (rnd() < 0.5 ? -1 : 1), a = (rnd() - 0.5) * 3; young(p.x - p.tz * d + p.tx * a, p.z + p.tx * d + p.tz * a, 0.12); }
+    for (let i = 0; i < 90000; i++) young((rnd() * 2 - 1) * half, (rnd() * 2 - 1) * half, 0);
+    // Outcrops, each with its rubble, and rocks down every stream.
+    const rock = (x: number, z: number, s: number, gap: number) => { if (Math.abs(x) > half - 8 || Math.abs(z) > half - 8) return; const k = idx(x, z); if (clear(k, gap + s * 0.6) && heights[k] > LAKE + 0.3) trees.add(x, z, s, rnd() * 6.283, KIND.boulder); };
+    for (let q = 0; q < 1500; q++) { const x = (rnd() * 2 - 1) * half, z = (rnd() * 2 - 1) * half, big = 1.6 + rnd() ** 2 * 5; for (let c = 0, count = 5 + rnd() * 9; c < count; c++) { const a = rnd() * 6.283, d = c ? big * (0.4 + rnd() * 1.6) : 0; rock(x + Math.cos(a) * d, z + Math.sin(a) * d, c ? 0.3 + rnd() ** 2 * big * 0.5 : big, 1); } }
+    for (const s of streams) for (let q = 0; q < s.x.length; q++) for (let c = 0; c < 3; c++) rock(s.x[q] + (rnd() - 0.5) * 9, s.z[q] + (rnd() - 0.5) * 9, 0.3 + rnd() ** 2 * 1.6, 0.9);
+    trees.solid = true;
+  }
   trees.finish();
 
   const put = (kind: Plant['kind'], x: number, z: number, scale: number, gap: number) => {
@@ -347,7 +391,7 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
   for (let i = 0; i < 9000; i++) { const x = (rnd() * 2 - 1) * half, z = (rnd() * 2 - 1) * half, high = smoothstep(480, 640, y(idx(x, z))); if (rnd() < 0.25 + high) put('rock', x, z, 0.7 + rnd() ** 2 * (2 + 3 * high), 4); }
   for (const s of streams) for (let q = 0; q < s.x.length; q++) if (rnd() < 0.8) put('rock', s.x[q] + (rnd() - 0.5) * 12, s.z[q] + (rnd() - 0.5) * 12, 0.3 + rnd() * 0.9, 1.4);
 
-  dressGround(t, meadow, patches);
+  dressGround(t, meadow, patches, wild);
 
   // ---- the paved part, for drawing
   const first = line.findIndex((p) => p.paved), last = line.reduce((a, p, i) => (p.paved ? i : a), first), count = last - first + 1, pts = new Float32Array(count * 2);
@@ -357,7 +401,7 @@ export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
   t.setObstacles([]);
   t.findObstacles = trees.finder();
   t.changed();
-  return { road, line, streams, plants, trees, fords, cover: covering(meadow), start: { x: line[0].x, z: line[0].z, yaw: Math.atan2(-line[0].tz, line[0].tx) }, where: naming(line, owner, n) };
+  return { road, line, streams, plants, trees, fords, pools: wild ? Float32Array.from(pools) : undefined, stones: wild ? Float32Array.from(stones) : undefined, cover: covering(meadow, wild), start: { x: line[0].x, z: line[0].z, yaw: Math.atan2(-line[0].tz, line[0].tx) }, where: naming(line, owner, n) };
 }
 
 const NAMES = ['Lakeside road', 'The summit', 'Alpine ridge', 'Spruce descent', 'Giant grove', 'Birch woods', 'Dark timber', 'Cathedral trees', 'Old maples'];
@@ -373,20 +417,20 @@ type Noise = ReturnType<typeof makeNoise>;
 function meadowMap(noise: Noise) {
   return (x: number, z: number) => Math.max(smoothstep(0.34, 0.46, noise(x / 230 - 20, z / 230, 2)) * 0.98, 0.9 * smoothstep(1230, 1330, z) * smoothstep(-0.25, 0.1, noise(x / 160, z / 160 + 7, 2)));
 }
-function covering(meadow: ReturnType<typeof meadowMap>): Cover {
+function covering(meadow: ReturnType<typeof meadowMap>, wild: boolean): Cover {
   return (x, z, y, out) => {
-    const open = meadow(x, z), high = smoothstep(560, 640, y);
+    const open = Math.max(meadow(x, z), wild ? woodAt(x, z).glade * 0.85 : 0), high = smoothstep(560, 640, y);
     out.tall = open * (1 - high); out.fern = (1 - open) * (1 - smoothstep(430, 540, y)) * 0.75;
     out.grass = Math.max(open, 0.62, high * 0.9); out.flower = Math.max(open * 0.6, high * 0.45, 0.06);
   };
 }
 /** Needles under the trees, bare rock and old snow up high. */
-function dressGround(t: Terrain, meadow: ReturnType<typeof meadowMap>, noise: Noise) {
+function dressGround(t: Terrain, meadow: ReturnType<typeof meadowMap>, noise: Noise, wild: boolean) {
   t.tone = (x, z, y, up, c, _far, surface) => {
     if (surface !== 0) return;
     const mix = (r: number, g: number, b: number, k: number) => { c[0] += (r - c[0]) * k; c[1] += (g - c[1]) * k; c[2] += (b - c[2]) * k; };
     const spot = noise(x / 26, z / 26, 2);
-    mix(0.13, 0.12, 0.055, (1 - meadow(x, z)) * clamp(0.7 + spot * 0.8, 0.2, 0.95) * (1 - smoothstep(1500, 1560, z)));
+    mix(0.13, 0.12, 0.055, (1 - meadow(x, z)) * (wild ? 1 - 0.8 * woodAt(x, z).glade : 1) * clamp(0.7 + spot * 0.8, 0.2, 0.95) * (1 - smoothstep(1500, 1560, z)));
     const rock = Math.max(smoothstep(560, 690, y + spot * 60) * 0.7, smoothstep(0.84, 0.7, up) * smoothstep(150, 420, y));
     mix(0.3, 0.29, 0.28, rock);
     mix(0.86, 0.9, 0.95, smoothstep(0.18, 0.3, noise(x / 38 + 9, z / 38, 3)) * smoothstep(610, 660, y));

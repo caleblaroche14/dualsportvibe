@@ -9,9 +9,12 @@ import { POOL, poolLevel, type Mire } from './mire';
 const swap = (s: string, a: string, b: string) => { if (!s.includes(a)) throw new Error(`Puddles: water shader changed near "${a.slice(0, 40)}"`); return s.replace(a, () => b); };
 const VERTEX = `attribute vec4 flow; uniform float fill; varying vec4 f; varying vec3 w; varying float far;
   void main(){ f = flow; vec4 p = modelMatrix*vec4(position,1.); p.y += flow.x + flow.y*fill; w = p.xyz; p = viewMatrix*p; far = -p.z; gl_Position = projectionMatrix*p; }`;
+/** Where drops have just landed: x, z, when, how hard. Puddles spread a ring from each. */
+export const RINGS = { clock: 0, next: 0, at: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -9, 0)), add(x: number, z: number, hard: number) { RINGS.at[RINGS.next].set(x, z, RINGS.clock, hard); RINGS.next = (RINGS.next + 1) % 8; } };
 /** Rings and a wake spreading from each wheel. */
-const WAKE = `uniform vec4 wheel[2]; uniform float clock;
-  vec2 wake(vec2 p){ vec2 g = vec2(0.); for (int i = 0; i < 2; i++) { vec2 o = p - wheel[i].xy; float l = length(o) + .001; g += o/l*sin(l*13. - clock*11.)*exp(-l*1.15)*wheel[i].z; } return g; }`;
+const WAKE = `uniform vec4 wheel[2], ring[8]; uniform float clock;
+  vec2 wake(vec2 p){ vec2 g = vec2(0.); for (int i = 0; i < 2; i++) { vec2 o = p - wheel[i].xy; float l = length(o) + .001; g += o/l*sin(l*13. - clock*11.)*exp(-l*1.15)*wheel[i].z; }
+    for (int i = 0; i < 8; i++) { float age = clock - ring[i].z; if (age < 1.1) { vec2 o = p - ring[i].xy; float l = length(o) + .001, d = l - age*.75; g += o/l*sin(d*55.)*exp(-d*d*130.)*(1. - age/1.1)*ring[i].w; } } return g; }`;
 
 /** The puddles V2 water shader: the lake's, but brown, thick with mud, nearly still, and rippled by the wheels. */
 export function puddleV2() {
@@ -34,12 +37,13 @@ export function puddleV2() {
 function material(fog: THREE.Fog) {
   return twoLooks(new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { fill: { value: 0 }, clock: { value: 0 }, wheel: { value: [new THREE.Vector4(), new THREE.Vector4()] }, fogColor: { value: fog.color }, fogRange: { value: HAZE } },
+    uniforms: { fill: { value: 0 }, clock: { value: 0 }, ring: { value: RINGS.at }, wheel: { value: [new THREE.Vector4(), new THREE.Vector4()] }, fogColor: { value: fog.color }, fogRange: { value: HAZE } },
     vertexShader: VERTEX,
-    fragmentShader: `varying vec4 f; varying vec3 w; varying float far; uniform vec3 fogColor; uniform vec2 fogRange; ${WAKE}
+    fragmentShader: `varying vec4 f; varying vec3 w; varying float far; uniform float gNight; uniform vec3 fogColor; uniform vec2 fogRange; ${WAKE}
       void main(){ if (far > 170.) discard;
         vec2 g = wake(w.xz)*.5; vec3 n = normalize(vec3(-g.x,1.,-g.y)), v = normalize(cameraPosition - w); float fres = .04 + .96*pow(1. - max(dot(n,v),0.),5.); vec3 r = reflect(-v, n);
         vec3 c = mix(vec3(.13,.085,.05), mix(vec3(.55,.64,.68), vec3(.10,.25,.48), smoothstep(0.,.7,r.y)), fres);
+        c *= 1. - .95*smoothstep(0.,.8,gNight);
         gl_FragColor = vec4(mix(c, fogColor, smoothstep(fogRange.x, fogRange.y, far)), .9);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -66,7 +70,7 @@ export class Puddles {
     return m;
   }
   update(dt: number, wheels?: Wheel[]) {
-    const u = this.mat.uniforms; u.fill.value = this.mire.fill; u.clock.value += dt;
+    const u = this.mat.uniforms; u.fill.value = this.mire.fill; u.clock.value = RINGS.clock += dt;
     wheels?.forEach((w, i) => { const q = u.wheel.value[i] as THREE.Vector4, on = w.water > 0.01 ? Math.min(1, 0.15 + Math.abs(w.vx) * 0.12 + Math.abs(w.omega * w.spec.radius - w.vx) * 0.1) : 0; if (on) { q.x = w.contact.x; q.y = w.contact.z; } q.z += (on - q.z) * Math.min(1, dt * (on ? 9 : 1.1)); });
   }
   dispose() { this.mat.dispose(); }

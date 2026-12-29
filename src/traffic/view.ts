@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { enhance } from '../graphics/materials';
 import { GFX } from '../graphics/settings';
 import { WEATHER } from '../graphics/weather';
+import { TIME } from '../graphics/time';
 import { KINDS } from './kinds';
 import { shape, wheelShape, type Look } from './shapes';
 import type { Traffic } from './traffic';
@@ -30,7 +31,7 @@ export class TrafficView {
   /** `behind`: how much of the last physics step hasn't happened yet, in seconds. */
   update(eye: THREE.Vector3, dt: number, behind: number) {
     this.time += dt;
-    const { m, w, c, f, u, r } = this, count = KINDS.map(() => 0), gloom = GFX.on ? WEATHER.now.dark + WEATHER.now.fog * 0.5 : 0, hdr = GFX.on ? 1 : 0;
+    const { m, w, c, f, u, r } = this, count = KINDS.map(() => 0), gloom = GFX.on ? WEATHER.now.dark + WEATHER.now.fog * 0.5 + TIME.now : 0, hdr = GFX.on ? 1 : 0;
     // Drawn from a nearby corner, so far down an endless road nothing trembles.
     const ox = Math.round(eye.x / 64) * 64, oz = Math.round(eye.z / 64) * 64; this.group.position.set(ox, 0, oz);
     let wheel = 0, lamp = 0;

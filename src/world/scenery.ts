@@ -4,6 +4,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { AIR } from '../graphics/glsl';
 import { enhance, twoLooks } from '../graphics/materials';
 import { GFX, HAZE, level } from '../graphics/settings';
+import { hazeTint, sunLeft, sunTint, TIME } from '../graphics/time';
 import { Birds } from './birds';
 import type { Terrain } from './terrain';
 import type { Plant } from './demoTrack';
@@ -22,7 +23,7 @@ export class Scenery {
   private sun2 = new SunLight(0xffdcab, 6.2);
 
   constructor(private scene: THREE.Scene, private terrain: Terrain, plants: Plant[], view = 420, clear = 0.26) {
-    const horizon = new THREE.Color(0xc9d6dc);
+    const horizon = this.horizon;
     scene.fog = new THREE.Fog(horizon, view * clear, view); HAZE.set(view * clear, view);
     this.group.add(this.fill, this.sun2);
     this.sun2.position.copy(SUN).multiplyScalar(100);
@@ -40,9 +41,9 @@ export class Scenery {
 
     const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { sunDir: { value: SUN }, horizon: { value: horizon }, time: this.time },
+      uniforms: { sunDir: { value: SUN }, horizon: { value: new THREE.Color(0xc9d6dc) }, haze: { value: horizon }, time: this.time },
       vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-      fragmentShader: `varying vec3 d; uniform vec3 sunDir, horizon; uniform float time;
+      fragmentShader: `varying vec3 d; uniform vec3 sunDir, horizon, haze; uniform float time, gNight;
         float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
         float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
         float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<5;i++){ s+=a*n(p); p=mat2(1.6,1.2,-1.2,1.6)*p+3.7; a*=.5; } return s; }
@@ -63,15 +64,23 @@ export class Scenery {
           lit += vec3(1.,.8,.55)*pow(s,14.)*(1.-a)*1.2; // bright edges near the sun
           lit = mix(horizon, lit, smoothstep(0.,.22,y));
           c = mix(c + disc*(1.-thin), lit, a*up*.96);
+          c = mix(c, haze*(.35 + .65*exp(-y*3.5)) + c*.022, smoothstep(0.,.6,gNight));
           gl_FragColor = vec4(c,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     }));
-    twoLooks(sky.material, () => ({ fragmentShader: `varying vec3 d; ${AIR}
+    twoLooks(sky.material, () => ({ vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }', fragmentShader: `varying vec3 d; ${AIR}
       void main(){ vec3 v = normalize(d); vec3 c = gSky(v); float s = dot(v, gSun);
         vec2 lo = v.xz/(max(v.y,0.)+.12)*1.15 + gDrift(); float open = 1. - gHeap(lo)*smoothstep(.01,.14,v.y);
-        c += vec3(1.,.90,.72)*(smoothstep(.99955,.9998,s)*30. + pow(max(s,0.),1800.)*4.)*open;
+        c += vec3(1.,.90,.72)*(smoothstep(.99955,.9998,s)*30. + pow(max(s,0.),1800.)*4.)*open*(1.-smoothstep(0.,.3,gNight));
+        if (gNight > .5) { float dark = smoothstep(.55,1.,gNight)*open*(1.-gOver())*(1.-gSkies.z);
+          // The moon, with its darker seas, then the stars.
+          vec3 side = normalize(cross(gSun, vec3(0.,1.,0.))); vec2 m = vec2(dot(v,side), dot(v,cross(side,gSun)))/.021; float r = length(m), disc = smoothstep(1.,.94,r)*step(0.,s);
+          c = mix(c, vec3(.92,.95,1.02)*(.62 + .55*smoothstep(.35,.62, texture2D(gNoise, m*.045 + .31).r))*(1.-.25*r*r), disc*dark);
+          vec3 q = v*190., cell = floor(q), h = fract(sin(vec3(dot(cell,vec3(127.1,311.7,74.7)), dot(cell,vec3(269.5,183.3,246.1)), dot(cell,vec3(113.5,271.9,124.6))))*43758.5453);
+          float star = smoothstep(.20,.0, length(fract(q) - .5 - (h-.5)*.55))*step(.965, h.x)*(.25 + 2.2*pow(h.y,6.))*(.8 + .2*sin(gTime*(2.+5.*h.z) + h.x*90.));
+          c += mix(vec3(.75,.85,1.1), vec3(1.1,.95,.75), h.z)*star*dark*(1.-disc)*smoothstep(.02,.25,v.y)*.75; }
         gl_FragColor = vec4(c,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -108,6 +117,7 @@ export class Scenery {
   private sky: THREE.Mesh;
   /** Switch the lights over to the chosen look. */
   look() {
+    this.sky.renderOrder = GFX.on ? 1 : -1; // V2 on: last, as far away as can be, so only the sky that shows is worked out
     const v2 = GFX.on, size = level.shadowSize(), s = this.sun2.shadow;
     this.sun.visible = this.fill.visible = !v2; this.sun2.visible = v2; this.sun2.castShadow = size > 0;
     s.camera.far = level.shadowFar();
@@ -141,9 +151,17 @@ export class Scenery {
     this.shifted = x;
   }
 
+  private horizon = new THREE.Color(0xc9d6dc);
+  /** Sun, dusk or moon. The haze is one colour everywhere, so changing it changes the lot. */
+  private hour() {
+    const n = TIME.now, k = sunLeft(n), [r, g, b] = sunTint(n);
+    this.sun2.color.setRGB(r, g, b); this.sun2.intensity = 6.2 * k; this.sun.color.setRGB(r, g, b); this.sun.intensity = 3.1 * k; this.fill.intensity = 1.45 * (0.04 + 0.96 * Math.pow(1 - n, 1.6));
+    if (n) this.horizon.setRGB(...hazeTint(n)); else { this.horizon.setHex(0xc9d6dc); this.sun.color.setHex(0xffe6c0); this.sun2.color.setHex(0xffdcab); } this.birds.mesh.visible = n < 0.6;
+  }
+
   /** Keep the shadow window and sky around the viewer. */
   follow(focus: THREE.Vector3, camera: THREE.Vector3, dt: number) {
-    this.time.value += dt; this.birds.update(camera, dt);
+    this.hour(); this.time.value += dt; this.birds.update(camera, dt);
     // Snap to shadow texels so edges don't crawl.
     const step = 52 / 2048 * 8;
     const f = this.sun.target.position.set(Math.round(focus.x / step) * step, focus.y, Math.round(focus.z / step) * step);
@@ -189,12 +207,22 @@ function pine() {
   return merge(parts);
 }
 /** Blades fanning out of a patch, with optional flower heads on top. */
-export function tuft(blades: number, tall: number, wide: number, lean: number, spread: number, greens: number[], heads: number[] = [], head = 0.05) {
+export function tuft(blades: number, tall: number, wide: number, lean: number, spread: number, greens: number[], heads: number[] = [], head = 0.05, joints = 0) {
   const r = mulberry(blades * 7), pos: number[] = [], col: number[] = [], c = new THREE.Color();
   const tri = (p: number[], hex: number, dark: number[]) => { pos.push(...p); for (const d of dark) { c.set(hex).multiplyScalar(d); col.push(c.r, c.g, c.b); } };
   for (let i = 0; i < blades; i++) {
     const a = (i / blades) * 6.28 + r(), d = spread * Math.sqrt(r()), x = Math.cos(a * 3.7) * d, z = Math.sin(a * 3.7) * d;
     const h = tall * (0.6 + r() * 0.6), out = lean * (0.5 + r()) * tall, cx = Math.cos(a), cz = Math.sin(a), sx = -cz * wide / 2, sz = cx * wide / 2, hex = greens[i % greens.length];
+    if (joints) { // a blade that bows over in a smooth curve, narrowing to its tip; `joints` pieces long
+      const at = (t: number) => { const o = out * t * t, up = h * (t - (lean > 0.6 ? 0.34 : 0.12) * t * t), w = (1 - t ** 2.2) * (0.75 + t); return [x + cx * o, up, z + cz * o, w]; }, lit = (t: number) => 0.42 + 0.78 * t;
+      for (let k = 0; k < joints; k++) {
+        const t0 = k / joints, t1 = (k + 1) / joints, [ax, ay, az, aw] = at(t0), [bx, by, bz, bw] = at(t1), A = [ax - sx * aw, ay, az - sz * aw], B = [ax + sx * aw, ay, az + sz * aw];
+        if (k === joints - 1) tri([...A, ...B, bx, by, bz], hex, [lit(t0), lit(t0), lit(t1)]);
+        else { const C = [bx + sx * bw, by, bz + sz * bw], D = [bx - sx * bw, by, bz - sz * bw]; tri([...A, ...B, ...C], hex, [lit(t0), lit(t0), lit(t1)]); tri([...A, ...C, ...D], hex, [lit(t0), lit(t1), lit(t1)]); }
+      }
+      if (heads.length) { const q = head, f = heads[i % heads.length], [tx, ty, tz] = at(1); tri([tx - q, ty, tz - q, tx + q, ty, tz - q, tx, ty + 0.02, tz + q], f, [1, 1, 1]); tri([tx - q, ty + q, tz, tx + q, ty + q, tz, tx, ty - q, tz], f, [0.9, 0.9, 0.7]); }
+      continue;
+    }
     const mx = x + cx * out * 0.45, mz = z + cz * out * 0.45, my = h * 0.75, tx = x + cx * out, tz = z + cz * out, ty = lean > 0.6 ? h * 0.6 : h;
     tri([x - sx * 0.6, 0, z - sz * 0.6, x + sx * 0.6, 0, z + sz * 0.6, mx + sx, my, mz + sz], hex, [0.55, 0.55, 0.95]);
     tri([x - sx * 0.6, 0, z - sz * 0.6, mx + sx, my, mz + sz, mx - sx, my, mz - sz], hex, [0.55, 0.95, 0.95]);

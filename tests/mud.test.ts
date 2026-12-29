@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Motorcycle } from '../src/physics/motorcycle';
+import { waterDrag } from '../src/physics/mud';
 import { neutralInput } from '../src/physics/rider';
 import { BIKES } from '../src/physics/specs';
 import { SURFACES, type World } from '../src/physics/world';
@@ -8,7 +9,7 @@ import { Region } from '../src/roads/build';
 import { Frame, mercX, mercY, unmercX, unmercY } from '../src/roads/geo';
 import { E, Nodes, TILE_ZOOM } from '../src/roads/tiles';
 import { BlendBike } from '../src/v3/bike';
-import { Mire, POOL } from '../src/world/mire';
+import { Mire, POOL, poolLevel } from '../src/world/mire';
 import { puddleV2 } from '../src/world/puddles';
 import { fnWorld } from './helpers';
 
@@ -46,6 +47,13 @@ describe('mud', () => {
     const w = fnWorld(() => 9.62); w.mire = m; m.clear(); expect(m.waterAt(5, 5)).toBe(-Infinity);
     const dry = cross(BlendBike, 0, w, 12, 0.2, 3, 60); m.add('a', new Float32Array([26, 0, 1, 0, 8, 2, 10, 0.4])); const wet = cross(BlendBike, 0, w, 12, 0.2, 3, 60);
     expect(wet.x).toBeLessThan(dry.x - 2); expect(wet.b.crashed).toBeFalsy(); m.remove('a'); expect(m.waterAt(26, 0)).toBe(-Infinity);
+  });
+  it('deep water drags hard, harder with depth and with speed, and stays wet in dry weather', () => {
+    const pond = (deep: number) => { const m = new Mire(), at = (x: number) => -deep * Math.min(1, Math.max(0, Math.min(x - 18, 38 - x)) / 4), w: World = { ...fnWorld((x) => at(x)), mire: m }; if (deep) m.add('a', new Float32Array([28, 0, 1, 0, 10, 8, 0.02, deep + 0.02])); m.fill = 1; return w; };
+    const go = (deep: number, v: number) => { const r = cross(BlendBike, 0, pond(deep), v, 0.5, 9, 40); console.log(`water ${deep} m at ${v} m/s: slowest ${r.slow.toFixed(1)}, ${r.t.toFixed(2)} s, out at ${r.x.toFixed(0)} m ${r.b.crashed}`); return r; };
+    const none = go(0, 9), shallow = go(0.15, 9), deep = go(0.6, 9), slow = go(0.6, 4); go(0.6, 15);
+    expect(shallow.slow).toBeLessThan(none.slow - 0.4); expect(deep.slow).toBeLessThan(shallow.slow - 1.5); expect(slow.b.crashed).toBeFalsy(); expect(slow.x).toBeGreaterThanOrEqual(40);
+    expect(waterDrag(0.3, 10, 0.1) / waterDrag(0.3, 5, 0.1)).toBeCloseTo(4, 5); expect(poolLevel(0, 0.7, 0)).toBeGreaterThan(-0.2); expect(poolLevel(0, 0.4, 0)).toBeLessThan(-0.3);
   });
   it('the puddle shader still finds its places in the water shader', () => { expect(puddleV2().fragmentShader).toContain('wake(w.xz)'); });
 });

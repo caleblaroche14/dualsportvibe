@@ -37,7 +37,7 @@ function knob(k: Kit, a: number, row: number, r: number, long: number, wide: num
   const g = new THREE.BoxGeometry(tall, long, wide), p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getX(i) > 0) { p.setY(i, p.getY(i) * 0.8); p.setZ(i, p.getZ(i) * 0.82); }
   g.translate(r, 0, 0).rotateY(0); g.computeVertexNormals(); k.geo(g.applyMatrix4(new THREE.Matrix4().makeRotationZ(a)), f, [0, 0, 0]); void row;
 }
-export function dirtWheel(k: Kit, s: WheelSpec, p: Paints, front: boolean, tyres: number) {
+export function dirtWheel(k: Kit, s: WheelSpec, p: Paints, front: boolean, tyres: number, middle: Finish = METAL.dark) {
   const T = s.tube, bead = s.radius - T * 1.75, rim = bead - 0.004, dusty = fin(0x1c1b1b, 0.95, 0, SKIN.rubber);
   tyre(k, tyres === 2 ? s : { ...s, radius: s.radius - 0.011 }, bead, METAL.rubber, dusty);
   if (tyres === 2) treadLines(k, s, dusty); else {
@@ -51,7 +51,7 @@ export function dirtWheel(k: Kit, s: WheelSpec, p: Paints, front: boolean, tyres
   }
   // Rim: two lips, a deep well between, and the spokes
   k.turned([[rim + 0.007, -T * 0.62], [rim - 0.002, -T * 0.66], [rim - 0.007, -T * 0.55], [rim - 0.012, -T * 0.3], [rim - 0.017, 0], [rim - 0.012, T * 0.3], [rim - 0.007, T * 0.55], [rim - 0.002, T * 0.66], [rim + 0.007, T * 0.62], [rim + 0.002, T * 0.3], [rim - 0.004, 0], [rim + 0.002, -T * 0.3], [rim + 0.007, -T * 0.62]], [0, 0, 0], p.rim, 64);
-  const hub = front ? 0.026 : 0.034; k.turned([[0.009, -0.075], [hub, -0.07], [hub, -0.052], [0.05, -0.05], [0.05, -0.043], [hub * 0.85, -0.036], [hub * 0.8, 0], [hub * 0.85, 0.036], [0.05, 0.043], [0.05, 0.05], [hub, 0.052], [hub, 0.07], [0.009, 0.075]], [0, 0, 0], METAL.dark, 28);
+  const hub = front ? 0.026 : 0.034; k.turned([[0.009, -0.075], [hub, -0.07], [hub, -0.052], [0.05, -0.05], [0.05, -0.043], [hub * 0.85, -0.036], [hub * 0.8, 0], [hub * 0.85, 0.036], [0.05, 0.043], [0.05, 0.05], [hub, 0.052], [hub, 0.07], [0.009, 0.075]], [0, 0, 0], middle, 28);
   for (let i = 0; i < 36; i++) { const a = (i / 36) * Math.PI * 2, side = i % 2 ? 1 : -1, lean = (i % 4 < 2 ? 1 : -1) * 0.36, R = rim - 0.014; k.rod([Math.cos(a + lean) * 0.048, Math.sin(a + lean) * 0.048, side * 0.046], [Math.cos(a) * R, Math.sin(a) * R, side * 0.004], 0.0019, METAL.steel, 0.0019, 5); if (k.q > 0.7) k.rod([Math.cos(a) * (R - 0.014), Math.sin(a) * (R - 0.014), side * 0.005], [Math.cos(a) * R, Math.sin(a) * R, side * 0.004], 0.0035, METAL.brass, 0.0035, 6); }
   disc(k, front ? 0.128 : 0.112, front ? -0.066 : 0.07, front ? 10 : 9);
   if (!front) sprocket(k, 0.106, -0.075, METAL.alloy);
@@ -64,7 +64,7 @@ function treadLines(k: Kit, s: WheelSpec, f: Finish) {
     k.pipe(pts, [0.0008, 0.0026, 0.0026, 0.0008], dark, { seg: 7, ring: 5 });
   }
 }
-export function roadWheel(k: Kit, s: WheelSpec, p: Paints, front: boolean, tyres: number) {
+export function roadWheel(k: Kit, s: WheelSpec, p: Paints, front: boolean, tyres: number, _middle?: Finish) {
   const T = s.tube, bead = 0.216, w = T * 0.86, rub = fin(0x161617, 0.78, 0, SKIN.rubber); tyre(k, s, bead + 0.006, METAL.rubber, rub); if (tyres !== 1) treadLines(k, { ...s, tube: T }, rub); else for (let i = 0; i < 34; i++) for (const q of [-0.9, -0.45, 0, 0.45, 0.9]) knob(k, ((i + (Math.abs(q) === 0.45 ? 0.5 : 0)) / 34) * Math.PI * 2, 0, s.radius - 0.004 - (1 - Math.cos(q)) * T * 0.9, 0.03, 0.02, 0.008, rub);
   k.turned([[bead + 0.012, -w], [bead + 0.004, -w - 0.003], [bead - 0.006, -w * 0.9], [bead - 0.02, -w * 0.55], [bead - 0.024, 0], [bead - 0.02, w * 0.55], [bead - 0.006, w * 0.9], [bead + 0.004, w + 0.003], [bead + 0.012, w], [bead + 0.002, w * 0.6], [bead - 0.01, 0], [bead + 0.002, -w * 0.6], [bead + 0.012, -w]], [0, 0, 0], p.rim, 72);
   // Five pairs of cast spokes that split toward the rim
