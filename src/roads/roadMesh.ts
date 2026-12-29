@@ -4,6 +4,7 @@ import { SURFACES } from '../physics/world';
 import type { Terrain } from '../world/terrain';
 import { detailShader } from '../world/terrainMesh';
 import type { Road } from './build';
+import { PLAIN_ROAD } from './character';
 
 const BLOCK = 128; // samples per mesh, about 250 m of road
 
@@ -13,12 +14,13 @@ export function roadMaterial(yellow: boolean) {
       detailShader(s);
       // Lift with distance, so coarse far terrain never pokes through.
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 road; varying vec4 vRoad;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = road; transformed.y += 0.0024 * max(0., distance(cameraPosition, (modelMatrix * vec4(position, 1.)).xyz) - 8.);');
+        .replace('#include <common>', '#include <common>\nattribute vec4 road, style; varying vec4 vRoad, vStyle;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = road; vStyle = style; transformed.y += 0.0024 * max(0., distance(cameraPosition, (modelMatrix * vec4(position, 1.)).xyz) - 8.);');
       // road = metres across, metres along, half width, paint (0 none, 1 centre, 2 centre + edges, 3 edges)
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec4 vRoad;')
+        .replace('#include <common>', '#include <common>\nvarying vec4 vRoad, vStyle;')
         .replace('#include <color_fragment>', `#include <color_fragment>
+        #ifndef FULL_ROADS
         {
           float a = abs(vRoad.x), aa = fwidth(vRoad.x) + .004, kind = vRoad.w;
           float centre = (kind > .5 && kind < 2.5) ? (1. - smoothstep(.06, .06 + aa, a)) * step(.62, fract(vRoad.y / 9.)) : 0.;
@@ -27,9 +29,10 @@ export function roadMaterial(yellow: boolean) {
           diffuseColor.rgb = mix(diffuseColor.rgb, ${yellow ? 'vec3(.72,.46,.06)' : 'vec3(.72)'}, centre * wear);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.72), edge * wear);
           diffuseColor.rgb *= 1. - .16 * (1. - smoothstep(.0, .5, abs(a - vRoad.z * .5)));
-        }`);
+        }
+        #endif`);
     };
-  mat.userData.key = yellow;
+  mat.userData.key = yellow; mat.defines = { ...mat.defines, YELLOW: +yellow };
   return enhance(mat, 'road');
 }
 
@@ -54,6 +57,8 @@ export class RoadMesh {
       g.setAttribute('position', new THREE.BufferAttribute(s.pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(s.nor, 3));
       g.setAttribute('road', new THREE.BufferAttribute(s.road, 4));
+      const y = s.style ?? PLAIN_ROAD, k = s.pos.length / 3, st = new Float32Array(k * 4); for (let i = 0; i < k; i++) { st[i * 4] = y.tone; st[i * 4 + 1] = y.wear; st[i * 4 + 2] = y.line; st[i * 4 + 3] = y.soil; }
+      g.setAttribute('style', new THREE.BufferAttribute(st, 4));
       g.setIndex(new THREE.BufferAttribute(s.idx, 1));
       const m = new THREE.Mesh(g, this.mat);
       m.receiveShadow = true;
@@ -65,7 +70,7 @@ export class RoadMesh {
 }
 
 /** One stretch of pavement, ready to draw. */
-export interface Strip { pos: Float32Array; nor: Float32Array; road: Float32Array; idx: Uint32Array }
+export interface Strip { pos: Float32Array; nor: Float32Array; road: Float32Array; idx: Uint32Array; style?: Road['style'] }
 /** Drape the paved roads on the ground. Only what lies inside `clip` (x0, z0, x1, z1) is kept. */
 export function roadStrips(roads: Road[], t: Terrain, clip: Clip): Strip[] {
   const out: Strip[] = [];
@@ -102,5 +107,5 @@ function strip(r: Road, from: number, to: number, t: Terrain, clip: Clip, along:
       if (mx >= clip[0] && mx < clip[2] && mz >= clip[1] && mz < clip[3]) idx.push(g, f, e, f, k, e);
     }
   }
-  if (idx.length) return { pos, nor, road, idx: Uint32Array.from(idx) };
+  if (idx.length) return { pos, nor, road, idx: Uint32Array.from(idx), style: r.style };
 }

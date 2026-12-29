@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { twoLooks } from '../graphics/materials';
 import { waterV2 } from '../graphics/water';
+import { HAZE } from '../graphics/settings';
 import { DEPTH, LAKE, type Stream } from './mountain';
 
 /** Rippling, reflecting water. Shared by the mountain and real places. */
 export function waterMaterial(fog: THREE.Fog, sun: THREE.Vector3) {
   return twoLooks(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { time: { value: 0 }, sun: { value: sun }, fogColor: { value: fog.color }, fogRange: { value: new THREE.Vector2(fog.near, fog.far) } },
+      uniforms: { time: { value: 0 }, sun: { value: sun }, fogColor: { value: fog.color }, fogRange: { value: HAZE } },
       // flow = metres across, metres down the stream, steepness, 1 for a stream or 0 for the lake
       vertexShader: `attribute vec4 flow; varying vec4 f; varying vec3 w; varying float far;
         void main(){ f = flow; vec4 p = modelMatrix*vec4(position,1.); w = p.xyz; p = viewMatrix*p; far = -p.z; gl_Position = projectionMatrix*p; }`,
@@ -40,11 +41,11 @@ export class Water {
   readonly group = new THREE.Group();
   private mat: THREE.ShaderMaterial;
 
-  constructor(streams: Stream[], fog: THREE.Fog, sun: THREE.Vector3) {
+  constructor(streams: Stream[], fog: THREE.Fog, sun: THREE.Vector3, /** A pond instead of the big lake. */ pond?: { x: number; z: number; r: number }) {
     this.mat = waterMaterial(fog, sun);
     for (const s of streams) for (let i = 0; i < s.x.length - 1; i += 60) this.ribbon(s, i, Math.min(s.x.length - 1, i + 60));
-    const lake = new THREE.PlaneGeometry(9000, 5000).rotateX(-Math.PI / 2).translate(0, LAKE, 1000 + 2500);
-    lake.setAttribute('flow', new THREE.BufferAttribute(new Float32Array(16), 4));
+    const lake = pond ? new THREE.CircleGeometry(pond.r * 1.9, 40).rotateX(-Math.PI / 2).translate(pond.x, LAKE, pond.z) : new THREE.PlaneGeometry(9000, 5000).rotateX(-Math.PI / 2).translate(0, LAKE, 1000 + 2500);
+    lake.setAttribute('flow', new THREE.BufferAttribute(new Float32Array(lake.attributes.position.count * 4), 4));
     this.group.add(new THREE.Mesh(lake, this.mat));
   }
 
@@ -68,5 +69,5 @@ export class Water {
     this.group.add(m);
   }
   update(dt: number) { this.mat.uniforms.time.value += dt; }
-  dispose() { for (const m of this.group.children) (m as THREE.Mesh).geometry.dispose(); this.mat.dispose(); this.group.removeFromParent(); }
+  dispose() { for (const m of this.group.children) { const q = m as THREE.Mesh; q.geometry.dispose(); if (q.material !== this.mat) (q.material as THREE.Material).dispose(); } this.mat.dispose(); this.group.removeFromParent(); }
 }

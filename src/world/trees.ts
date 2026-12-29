@@ -1,7 +1,7 @@
 import { PHONE } from '../phone';
 import * as THREE from 'three';
 import { enhance } from '../graphics/materials';
-import { GFX, level } from '../graphics/settings';
+import { GFX, level, SIGHT } from '../graphics/settings';
 import type { Obstacle } from '../physics/world';
 import { mulberry } from './demoTrack';
 
@@ -15,6 +15,8 @@ interface Species {
   grow(seed: number): THREE.BufferGeometry;
   /** V2's version: `near` for the few trees close by, otherwise lighter. */
   fine?(seed: number, near: boolean): THREE.BufferGeometry;
+  /** V3's version: big soft shapes. */
+  art?(seed: number, near: boolean): THREE.BufferGeometry;
   /** Distant stand-in: height, half width, colour, rounded crown or pointed. */
   far: { h: number; w: number; color: number; round: boolean };
 }
@@ -110,6 +112,12 @@ function foliagePicture(fine = false) {
     g.fillStyle = fine ? grey(70 + (i / bits) * 90, 130 + (i / bits) * 125) : grey(140 + (i / 230) * 60, 255); g.beginPath(); g.ellipse(x, y, r, r * 0.55, rnd() * 3.14, 0, 6.29); g.fill();
   }
   g.restore();
+  return finish(g, S);
+}
+function foliageFrom(S: number, draw: (g: CanvasRenderingContext2D, S: number, rnd: () => number) => void) {
+  const el = document.createElement('canvas'), g = el.getContext('2d')!; el.width = S * 3; el.height = S; g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); draw(g, S, mulberry(4)); return finish(g, S);
+}
+function finish(g: CanvasRenderingContext2D, S: number) {
   // Clear pixels take the colour of the leaves, so edges don't go dark further away.
   const d = g.getImageData(0, 0, S * 3, S);
   for (let i = 0; i < d.data.length; i += 4) if (d.data[i + 3] < 8) d.data[i] = d.data[i + 1] = d.data[i + 2] = 205;
@@ -191,6 +199,45 @@ function broadleaf(seed: number, o: { h: number; trunk: number; forks: number; s
   s.leaves(V(at.x, at.y + o.leaf * 0.6, at.z), o.leaf * 1.25, o.flat, rnd, pick());
   return s.done();
 }
+/** V3's broadleaf: a sturdy bent trunk under a handful of big, round, overlapping clouds of leaves, each lit as one ball. */
+function broadleafArt(seed: number, o: Broad, near: boolean) {
+  const rnd = mulberry(seed), s = new Shape(), base = C(o.colors[Math.floor(rnd() * o.colors.length)]), bark = C(o.bark(0, () => 1)), bend = rnd() * 6.28, sides = near ? 9 : 6, top = o.h * 0.62;
+  const mid = (k: number) => V(Math.cos(bend) * Math.sin(k * 2.2) * o.h * 0.035, top * k, Math.sin(bend) * Math.sin(k * 2.2) * o.h * 0.035), thick = (k: number) => o.trunk * (k === 0 ? 1.75 : 1.2 - 0.7 * k), cuts = [0, 0.07, 0.3, 0.6, 1];
+  for (let i = 0; i + 1 < cuts.length; i++) s.limb(i ? mid(cuts[i]) : V(0, -0.6, 0), mid(cuts[i + 1]), thick(cuts[i]), thick(cuts[i + 1]), sides, () => bark);
+  const puffs: [THREE.Vector3, number][] = [], R = o.spread + o.leaf * 0.35, n = near ? 9 : 7;
+  for (let i = 0; i < n; i++) { const q = i * 2.4 + rnd() * 0.7, k = i / (n - 1), out = R * (0.62 - 0.42 * k) * (0.8 + rnd() * 0.4); puffs.push([V(Math.cos(q) * out, o.h * (0.47 + 0.36 * k + (rnd() - 0.5) * 0.06), Math.sin(q) * out), R * (0.52 - 0.13 * k) * (0.9 + rnd() * 0.25) * Math.min(1.25, 0.75 + o.flat * 0.3)]); }
+  for (const [p, r] of puffs) { s.limb(mid(0.72), p, o.trunk * 0.36, o.trunk * 0.1, near ? 5 : 3, () => bark); s.leaves(p, r * 1.12, 0.86, rnd, base.clone().multiplyScalar(0.9 + rnd() * 0.22), near ? 20 : 11); }
+  s.crown(V(0, o.h * 0.62, 0), R * 1.12, o.h * 0.42);
+  return s.done();
+}
+/** V3's evergreen: clear tiers like stacked skirts, plump at the hem. */
+function coniferArt(seed: number, o: Conifer, near: boolean) {
+  const rnd = mulberry(seed), s = new Shape(), a = C(o.green[0]), b = C(o.green[1]), bark = C(o.bark), sides = near ? Math.max(8, o.sides ?? 0) : 5, lean = (rnd() - 0.5) * 0.05 * o.h, mid = (k: number) => V(lean * k * k, o.h * k, 0);
+  for (const [k0, k1] of [[0, 0.05], [0.05, 0.5], [0.5, 0.97]]) s.limb(k0 ? mid(k0) : V(0, -0.7, 0), mid(k1), o.trunk * (k0 ? 1.1 - k0 : 1.7), Math.max(0.02, o.trunk * (1.08 - k1)), sides, () => bark);
+  const tiers = Math.max(5, Math.round(o.layers * 0.62)), ring = near ? 11 : 8;
+  for (let i = 0; i < tiers; i++) {
+    const k = i / tiers, y = o.bare + (0.95 - o.bare) * k, r = o.r * ((1 - k) ** o.taper * 0.98 + 0.07) * (0.94 + rnd() * 0.14) * (i ? 1 : 0.86), tint = a.clone().lerp(b, 0.25 + rnd() * 0.5), n = Math.max(5, Math.round(ring * (1 - 0.35 * k)));
+    for (const [row, droop, len, light] of [[0, 0.42, 1, 1], [1, 0.12, 0.74, 1.12]]) for (let q = 0; q < n; q++) s.spray(mid(Math.min(0.985, y + row * 0.018)), ((q + row * 0.5 + rnd() * 0.25) / n) * 6.283 + i, r * len * (0.93 + rnd() * 0.14), Math.max(-0.7, o.droop * 0.7 + droop - 0.35 * k), rnd, tint, light * (0.86 + 0.22 * k), near ? 2 : 1);
+  }
+  const tip = mid(0.93), l = o.h * 0.085, w = l * 0.34; for (const [x, z] of [[1, 0], [0, 1]]) s.card([V(tip.x - x * w, tip.y, tip.z - z * w), V(tip.x + x * w, tip.y, tip.z + z * w), V(tip.x - x * w, tip.y + l, tip.z - z * w), V(tip.x + x * w, tip.y + l, tip.z + z * w)], [0, 1, 2, 3].map(() => V(0, 1, 0)), b, [0.9, 0.9, 1.1, 1.1], NEEDLES);
+  return s.done();
+}
+/** V3's foliage: fewer, bigger, clean-edged leaves and chunky needles, brushed rather than drawn. */
+function paintedFoliage() {
+  return foliageFrom(512, (g, S, rnd) => {
+    const grey = (v: number) => { v = Math.round(Math.min(255, v)); return `rgb(${v},${v},${v})`; };
+    g.save(); g.beginPath(); g.rect(S, 0, S, S); g.clip(); g.lineCap = 'round';
+    const stroke = (x: number, y: number, x2: number, y2: number, w: number, v: number) => { const a = Math.atan2(y2 - y, x2 - x) + Math.PI / 2, dx = Math.cos(a) * w, dy = Math.sin(a) * w, X = (q: number) => S * 1.5 + q, Y = (q: number) => S - q; g.fillStyle = grey(v); g.beginPath(); g.moveTo(X(x - dx * 0.4), Y(y - dy * 0.4)); g.quadraticCurveTo(X((x + x2) / 2 - dx), Y((y + y2) / 2 - dy), X(x2), Y(y2)); g.quadraticCurveTo(X((x + x2) / 2 + dx), Y((y + y2) / 2 + dy), X(x + dx * 0.4), Y(y + dy * 0.4)); g.fill(); };
+    for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 15; i++) { const k = i / 14, y = k * (S - 90), side = i % 2 ? 1 : -1, l = S * 0.44 * Math.sin(Math.min(1, 0.35 + k * 1.6) * 1.57) * (1 - 0.72 * k) * (1 - layer * 0.16), a = 0.55 + rnd() * 0.25 + layer * 0.18; stroke(0, y, side * l * Math.cos(a * 0.7), y + l * Math.sin(a) + 26, 21 - 7 * k, 168 + layer * 34 + rnd() * 18); }
+    stroke(0, S - 140, 0, S - 6, 20, 240); g.restore();
+    g.save(); g.beginPath(); g.rect(S * 2, 0, S, S); g.clip();
+    for (let i = 0; i < 250; i++) { // from the shaded back to the bright front
+      const q = rnd() * 6.283, d = Math.sqrt(rnd()) * S * 0.41 * (0.86 + 0.14 * Math.sin(q * 6 + 1)), x = S * 2.5 + Math.cos(q) * d, y = S / 2 + Math.sin(q) * d, r = 17 + rnd() * 10, t = q + (rnd() - 0.5) * 1.6;
+      g.save(); g.translate(x, y); g.rotate(t); g.fillStyle = grey(150 + (i / 250) * 82 + rnd() * 20); g.beginPath(); g.moveTo(-r, 0); g.quadraticCurveTo(-r * 0.1, -r * 0.78, r, 0); g.quadraticCurveTo(-r * 0.1, r * 0.78, -r, 0); g.fill(); g.restore();
+    }
+    g.restore();
+  });
+}
 function snag(seed: number) {
   const rnd = mulberry(seed), s = new Shape(), h = 7 + rnd() * 6, grey = () => C(0x8b8377).multiplyScalar(0.7 + rnd() * 0.5);
   s.limb(V(0, -0.5, 0), V(rnd() - 0.5, h, rnd() - 0.5), 0.3, 0.07, 6, grey);
@@ -220,8 +267,24 @@ function bale(seed: number) {
   return s.done();
 }
 
-const evergreen = (o: Conifer) => ({ grow: (s: number) => conifer(s, o), fine: (s: number, near: boolean) => coniferFine(s, o, near) });
-const leafy = (o: Broad) => ({ grow: (s: number) => broadleaf(s, o), fine: (s: number, near: boolean) => broadleafFine(s, o, near) });
+/** A palm: a bare, leaning stem and a mop of arching fronds. */
+function palm(seed: number) {
+  const rnd = mulberry(seed), s = new Shape(), h = 8 + rnd() * 3, bx = (rnd() - 0.5) * 2.4, bz = (rnd() - 0.5) * 2.4, mid = (k: number) => V(bx * k * k, h * k, bz * k * k), bark = C(0x8d7a62);
+  for (let i = 0; i < 7; i++) s.limb(i ? mid(i / 7) : V(0, -0.6, 0), mid((i + 1) / 7), 0.24 - i * 0.014, 0.215 - i * 0.014, 6, () => bark.clone().multiplyScalar(i % 2 ? 0.85 : 1.05));
+  for (let i = 0; i < 26; i++) s.spray(mid(1), i * 2.4 + rnd() * 0.5, 2.6 + rnd() * 1.1, 0.25 + (i / 26) * 1.1, rnd, C(i > 21 ? 0x8a7a48 : 0x5f8a3a).multiplyScalar(0.85 + rnd() * 0.35), 1, 3);
+  return s.done();
+}
+/** A saguaro: a ribbed column with a few arms. */
+function cactus(seed: number) {
+  const rnd = mulberry(seed), s = new Shape(), h = 3.6 + rnd() * 2.4, rib = (i: number) => C(0x5f7a45).multiplyScalar(i % 2 ? 0.7 : 1.12);
+  const col = (x: number, z: number, y0: number, y1: number, r: number) => { s.limb(V(x, y0, z), V(x, y1 - r * 0.6, z), r, r * 0.95, 12, rib); s.limb(V(x, y1 - r * 0.6, z), V(x, y1, z), r * 0.95, r * 0.3, 12, rib); };
+  col(0, 0, -0.4, h, 0.27);
+  for (let i = 0, n = Math.floor(rnd() * 4); i < n; i++) { const q = rnd() * 6.28, y = h * (0.35 + rnd() * 0.25), l = 0.62 + rnd() * 0.2, x = Math.cos(q) * l, z = Math.sin(q) * l; s.limb(V(0, y, 0), V(x, y + 0.12, z), 0.16, 0.17, 8, rib); col(x, z, y, y + 0.9 + rnd() * 1.3, 0.17); }
+  return s.done();
+}
+
+const evergreen = (o: Conifer) => ({ grow: (s: number) => conifer(s, o), fine: (s: number, near: boolean) => coniferFine(s, o, near), art: (s: number, near: boolean) => coniferArt(s, o, near) });
+const leafy = (o: Broad) => ({ grow: (s: number) => broadleaf(s, o), fine: (s: number, near: boolean) => broadleafFine(s, o, near), art: (s: number, near: boolean) => broadleafArt(s, o, near) });
 export const SPECIES: Species[] = [
   { name: 'pine', trunk: 0.24, variants: 3, far: { h: 15, w: 2.7, color: 0x47653a, round: false }, ...evergreen({ h: 15, r: 3, trunk: 0.27, bare: 0.3, layers: 11, points: 6, taper: 0.6, droop: 0.05, bark: 0x8a705c, green: [0x557a3a, 0x74934a] }) },
   { name: 'spruce', trunk: 0.2, variants: 3, far: { h: 14, w: 1.9, color: 0x365640, round: false }, ...evergreen({ h: 14, r: 2.1, trunk: 0.21, bare: 0.08, layers: 17, points: 7, taper: 0.9, droop: 0.42, bark: 0x6e6153, green: [0x3b6645, 0x527c54] }) },
@@ -235,6 +298,15 @@ export const SPECIES: Species[] = [
   { name: 'sage', trunk: 0, variants: 2, far: { h: 0, w: 0, color: 0, round: true }, grow: (s) => shrub(s, [0x87906a, 0x9a9a72, 0x757f5c]) },
   { name: 'boulder', trunk: 0, variants: 2, far: { h: 0, w: 0, color: 0, round: true }, grow: boulder },
   { name: 'bale', trunk: 0.72, variants: 1, far: { h: 0, w: 0, color: 0, round: true }, grow: bale },
+  // Added later, so the numbers above never change.
+  { name: 'oak', trunk: 0.42, variants: 3, far: { h: 11, w: 5.6, color: 0x4c6a2e, round: true }, ...leafy({ h: 11, trunk: 0.46, forks: 3, spread: 4.6, leaf: 2.1, flat: 0.72, colors: [0x55792f, 0x688a38, 0x466a2c], bark: () => 0x5d5348 }) },
+  { name: 'aspen', trunk: 0.13, variants: 3, far: { h: 14, w: 1.9, color: 0xc2a63a, round: true }, ...leafy({ h: 14, trunk: 0.14, forks: 1, spread: 1.2, leaf: 1.1, flat: 1.25, colors: [0xe0b63a, 0xcfc046, 0xe8a92e], bark: (_, r) => (r() < 0.12 ? 0x44423c : 0xdedbcf) }) },
+  { name: 'autumn', trunk: 0.3, variants: 4, far: { h: 12, w: 4.1, color: 0xb3582a, round: true }, ...leafy({ h: 12, trunk: 0.31, forks: 2, spread: 3.2, leaf: 1.85, flat: 0.85, colors: [0xc4492a, 0xdc7a2c, 0xe0a035, 0xa93a2c], bark: () => 0x6f6459 }) },
+  { name: 'cypress', trunk: 0.18, variants: 2, far: { h: 12, w: 1.05, color: 0x2f4a30, round: false }, ...evergreen({ h: 12, r: 1.05, trunk: 0.2, bare: 0.04, layers: 22, points: 7, taper: 0.45, droop: -0.75, bark: 0x6b5a4a, green: [0x35552f, 0x486a3a] }) },
+  { name: 'juniper', trunk: 0.16, variants: 2, far: { h: 4.6, w: 2, color: 0x5a6e45, round: true }, ...evergreen({ h: 4.6, r: 2.2, trunk: 0.24, bare: 0.06, layers: 9, points: 8, taper: 0.5, droop: -0.2, bark: 0x7d6a58, green: [0x5c7446, 0x76895a] }) },
+  { name: 'larch', trunk: 0.2, variants: 2, far: { h: 15, w: 2, color: 0x8a963c, round: false }, ...evergreen({ h: 15, r: 2.3, trunk: 0.23, bare: 0.16, layers: 14, points: 6, taper: 0.8, droop: 0.3, bark: 0x7c6350, green: [0x8a9a3e, 0xa9a844] }) },
+  { name: 'palm', trunk: 0.22, variants: 3, far: { h: 11, w: 2.6, color: 0x5d7a3a, round: true }, grow: palm },
+  { name: 'cactus', trunk: 0.26, variants: 3, far: { h: 5, w: 0.35, color: 0x5a7043, round: false }, grow: cactus },
 ];
 /** Species numbers by name. */
 export const KIND = Object.fromEntries(SPECIES.map((s, i) => [s.name, i])) as Record<string, number>;
@@ -261,6 +333,12 @@ export class TreeSet {
     for (let c = 0; c < this.side * this.side; c++) this.start[c + 1] += this.start[c];
     const next = this.start.slice();
     for (let i = 0; i < this.count; i++) this.order[next[this.square(this.data[i * 5], this.data[i * 5 + 1])]++] = i;
+  }
+  /** Fell every tree where `there` says so. */
+  remove(there: (x: number, z: number) => boolean) {
+    const d = this.data; let n = 0;
+    for (let i = 0; i < this.count; i++) if (!there(d[i * 5], d[i * 5 + 1])) { if (n !== i) d.copyWithin(n * 5, i * 5, i * 5 + 5); n++; }
+    this.count = n; this.finish();
   }
   /** How many trees stand in the 8 m square round a place. */
   density(x: number, z: number) {
@@ -296,7 +374,9 @@ export class TreeSet {
 
 const NEAR = PHONE ? 75 : 165, BLOCK = 256, SHADE = 48;
 /** How far full trees, and their shadows, go in the look that's on. */
-const nearBy = () => (GFX.on ? level.trees() : NEAR), shadeBy = () => (GFX.on ? Math.min(level.shadowFar() * 0.8, level.trees()) : SHADE), closeBy = () => level.shadowFar() * 0.27 + 20;
+const nearBy = () => (GFX.on ? level.trees() : NEAR * SIGHT.detail), shadeBy = () => (GFX.on ? Math.min(level.shadowFar() * 0.8, level.trees()) : SHADE), closeBy = () => level.shadowFar() * 0.27 + 20;
+/** Most trees of one kind and shape that can stand at full detail. */
+const roomFor = () => Math.min(12000, Math.ceil(2400 * Math.max(1, (nearBy() / 200) ** 2)));
 interface Stand { set: TreeSet; heights: Float32Array; far: { mesh: THREE.InstancedMesh; x: number; z: number; list: number[] }[] }
 /** Draws TreeSets: full trees around the viewer, simple shapes all the way out. */
 export class Forest {
@@ -312,12 +392,13 @@ export class Forest {
   private pointed = farCone(); private round = farBall();
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide, map: foliagePicture(), alphaTest: 0.42 });
   private farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
-  private fine?: THREE.Texture;
+  private fine?: THREE.Texture; private painted?: THREE.Texture;
+  private room = roomFor(); private art = GFX.art;
   private hole = { value: new THREE.Vector3(1e9, 0, 1e9) };
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private p = new THREE.Vector3(); private s = new THREE.Vector3(); private c = new THREE.Color();
 
   /** `thin`: share of the trees still drawn beyond 1.5 km, thinning out `from` this far. */
-  constructor(set: TreeSet | undefined, private ground: { heightAt(x: number, z: number): number }, private see: number, private thin = 0.55, private from = 700) {
+  constructor(set: TreeSet | undefined, private ground: { heightAt(x: number, z: number): number }, public see: number, private thin = 0.55, private from = 700) {
     if (PHONE) { this.thin = Math.min(thin, 0.16); this.from = 200; }
     this.near = this.plant((sp, seed) => sp.grow(seed));
     // Both sides of a leaf take the light of the tree's outline, so crowns look soft and full.
@@ -333,7 +414,7 @@ export class Forest {
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nif (distance(instanceMatrix[3].xz, hole.xz) < hole.y) transformed *= 0.;`);
     };
     const plain = this.mat.map!;
-    enhance(this.mat, 'leaf', () => { this.mat.alphaToCoverage = GFX.on && level.post(); this.mat.map = GFX.on ? (this.fine ??= foliagePicture(true)) : plain; }); enhance(this.farMat, 'far', () => { this.farMat.flatShading = !GFX.on; }); // smooth leaf edges in V2
+    enhance(this.mat, 'leaf', () => { this.mat.alphaToCoverage = GFX.on && level.post(); this.mat.map = GFX.art ? (this.painted ??= paintedFoliage()) : GFX.on ? (this.fine ??= foliagePicture(true)) : plain; }); enhance(this.farMat, 'far', () => { this.farMat.flatShading = !GFX.on; }); // smooth leaf edges in V2
     if (set) for (const _ of this.add('all', set)) { /* all at once */ }
   }
   /** One set of meshes, a few variants of every species. */
@@ -342,7 +423,7 @@ export class Forest {
     SPECIES.forEach((sp, k) => {
       this.first[k] = out.length;
       for (let v = 0; v < sp.variants; v++) {
-        const mesh = new THREE.InstancedMesh(grow(sp, k * 31 + v * 7 + 5), this.mat, 2400);
+        const mesh = new THREE.InstancedMesh(grow(sp, k * 31 + v * 7 + 5), this.mat, this.room);
         mesh.setColorAt(0, this.c.set(1, 1, 1)); mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = GFX.on;
         // Shadows only show close by, so only the closest trees, kept at the front of the list, are drawn into them.
         const full = { n: 0 }; mesh.onBeforeShadow = (_r, _o, _c, light) => { full.n = mesh.count; mesh.count = (light.userData.close ? this.closest : this.shaded).get(mesh) ?? 0; }; mesh.onAfterShadow = () => { mesh.count = full.n; };
@@ -408,7 +489,7 @@ export class Forest {
     }
     const h = this.hole.value;
     if (Math.hypot(h.x - cam.x, h.z - cam.z) < 14) return;
-    if (GFX.on) this.v2 ??= [this.plant((sp, q) => (sp.fine ? sp.fine(q, true) : sp.grow(q))), this.plant((sp, q) => (sp.fine ? sp.fine(q, false) : sp.grow(q)))];
+    if (GFX.on) this.v2 ??= [this.plant((sp, q) => (GFX.art && sp.art ? sp.art(q, true) : sp.fine ? sp.fine(q, true) : sp.grow(q))), this.plant((sp, q) => (GFX.art && sp.art ? sp.art(q, false) : sp.fine ? sp.fine(q, false) : sp.grow(q)))];
     const near = nearBy(), shade = shadeBy(), [inner, outer] = GFX.on ? this.v2! : [this.near, this.near], all = this.meshes(), detail = level.detail();
     h.set(cam.x, near, cam.z);
     for (const m of all) m.count = 0;
@@ -428,13 +509,20 @@ export class Forest {
     for (const m of all) { m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; }
   }
   /** Look again, after the look or a dial changes. */
-  look() { this.hole.value.x = 1e9; for (const m of this.meshes()) m.receiveShadow = GFX.on; }
+  look() {
+    this.hole.value.x = 1e9;
+    if (this.room !== roomFor() || this.art !== GFX.art) { // other trees, or space for more of them
+      const old = this.meshes(), all = this.room !== roomFor(); this.room = roomFor(); this.art = GFX.art;
+      for (const m of all ? old : this.v2 ? [...this.v2[0], ...this.v2[1]] : []) { this.group.remove(m); m.geometry.dispose(); m.dispose(); this.closest.delete(m); this.shaded.delete(m); }
+      this.v2 = undefined; if (all) this.near = this.plant((sp, seed) => sp.grow(seed));
+    }
+    for (const m of this.meshes()) m.receiveShadow = GFX.on; }
   private meshes() { return this.v2 ? [...this.near, ...this.v2[0], ...this.v2[1]] : this.near; }
   dispose() {
     for (const k of [...this.stands.keys()]) this.remove(k);
     for (const m of this.meshes()) { m.geometry.dispose(); m.dispose(); }
     this.pointed.dispose(); this.round.dispose();
-    this.mat.map!.dispose(); this.fine?.dispose(); this.mat.dispose(); this.farMat.dispose(); this.group.removeFromParent();
+    this.mat.map!.dispose(); this.fine?.dispose(); this.painted?.dispose(); this.mat.dispose(); this.farMat.dispose(); this.group.removeFromParent();
   }
 }
 const UP = new THREE.Vector3(0, 1, 0);

@@ -1,3 +1,4 @@
+import { POOL } from '../world/mire';
 import { Terrain } from '../world/terrain';
 import { groundPatch, pagePatches, type Patch } from '../world/terrainMesh';
 import type { Mass } from './buildings';
@@ -9,15 +10,16 @@ import { Frame, mercX, mercY } from './geo';
 import { LandCover, landImage, photograph } from './imagery';
 import type { Box } from './osm';
 import type { PlaceRequest } from './place';
+import { legalRoads, markLegal } from './classes';
 import { fetchTile, Nodes, TILE_ZOOM, tileElements, trimTiles } from './tiles';
 import { roadStrips, type Strip } from './roadMesh';
 
 export interface PageData {
   px: number; pz: number; heights: Float32Array; surfaces: Uint8Array; patches: Patch[];
-  trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; water: Sheet; roads: Road[]; strips: Strip[];
+  trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; tall: Mass[]; small: Mass[]; rails: Float32Array; water: Sheet; roads: Road[]; strips: Strip[]; pools: Float32Array;
 }
 export type FromWorker = { step: string } | { start: { x: number; z: number; yaw: number }; base: number } | { page: PageData } | { far: Patch; x: number; z: number; size: number } | { saved: number; of: number } | { error: string; fatal: boolean };
-export type ToWorker = { open: PlaceRequest } | { want: [number, number][] } | { far: [number, number] } | { rest: boolean };
+export type ToWorker = { open: PlaceRequest } | { want: [number, number][] } | { far: [number, number, number] } | { rest: boolean };
 const post = postMessage as (m: FromWorker, t?: Transferable[]) => void;
 
 const why = (e: unknown) => (e instanceof TypeError && /fetch|network|load failed/i.test(e.message) ? 'Could not reach the map servers. Check your connection.' : (e as Error).message);
@@ -41,7 +43,7 @@ class Place {
   private tile(x: number, y: number) {
     const key = `${x}/${y}`; let p = this.asked.get(key);
     if (!p) {
-      p = fetchTile(x, y).then((b) => { this.region.add(tileElements(b, x, y, this.nodes)); this.version++; });
+      p = Promise.all([fetchTile(x, y), legalRoads(x, y)]).then(([b, legal]) => { this.region.add(markLegal(tileElements(b, x, y, this.nodes), legal, x, y, this.nodes)); this.version++; });
       p.catch(() => this.asked.delete(key)); this.asked.set(key, p);
     }
     return p;
@@ -89,14 +91,14 @@ class Place {
     const roads = g.roads, strips = roadStrips(roads, t, page), patches = pagePatches(t, APRON);
     const heights = new Float32Array(PAGE * PAGE), surfaces = new Uint8Array(PAGE * PAGE);
     for (let j = 0; j < PAGE; j++) { const a = (j + APRON) * n + APRON; heights.set(g.heights.subarray(a, a + PAGE), j * PAGE); surfaces.set(g.surfaces.subarray(a, a + PAGE), j * PAGE); }
-    const out: PageData = { px, pz, heights, surfaces, patches, trees: d.trees, seats: d.seats, skin: d.skin, masses: d.masses, walls: d.walls, water: d.water, roads, strips };
+    const out: PageData = { px, pz, heights, surfaces, patches, trees: d.trees, seats: d.seats, skin: d.skin, masses: d.masses, walls: d.walls, tall: d.side.tall, small: d.side.small, rails: d.side.rails, water: d.water, roads, strips, pools: mine(g.pools, page) };
     post({ page: out }, buffers(out));
   }
 
   /** The country beyond the pages: a coarse sheet coloured by land cover. */
-  async far(x: number, z: number) {
-    const size = 13312, q = 64, m = size / q, x0 = x - size / 2, z0 = z - size / 2;
-    const [kind, look] = await Promise.all([landImage(this.f, x0, z0, size, 416).catch(() => () => 0), photograph(this.f, x0, z0, m, q), this.coarse.cover(x0, z0, x0 + size, z0 + size)]);
+  async far(x: number, z: number, q = 64) {
+    const size = 208 * q, m = size / q, x0 = x - size / 2, z0 = z - size / 2;
+    const [kind, look] = await Promise.all([landImage(this.f, x0, z0, size, 416).catch(() => () => 0), photograph(this.f, x0, z0, m, q, true), this.coarse.cover(x0, z0, x0 + size, z0 + size)]);
     const heights = resample(this.coarse.patch(x0, z0, x0 + size, z0 + size), this.f, m + 1, q, x0, z0), surfaces = new Uint8Array((m + 1) ** 2), tint = new Uint8Array(m * m * 4), gain = look?.sharp === false ? 1.62 : 1.12;
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const c = j * m + i, k = kind(x0 + (i + 0.5) * q, z0 + (j + 0.5) * q), base = k === LAND.bare ? [172, 150, 122] : k === LAND.crops ? [150, 150, 90] : [122, 138, 82];
@@ -132,6 +134,8 @@ class Place {
     }
   }
 }
+/** The hollows whose middle is on this page. */
+function mine(p: Float32Array, b: Box) { const out: number[] = []; for (let o = 0; o < p.length; o += POOL) if (p[o] >= b[0] && p[o] < b[2] && p[o + 1] >= b[1] && p[o + 1] < b[3]) out.push(...p.subarray(o, o + POOL)); return new Float32Array(out); }
 /** Every typed array in a message, to hand over instead of copying. */
 function buffers(v: unknown, out = new Set<ArrayBuffer>()): ArrayBuffer[] {
   if (ArrayBuffer.isView(v)) { if (v.byteLength) out.add(v.buffer as ArrayBuffer); }
@@ -145,5 +149,5 @@ onmessage = (e: MessageEvent<ToWorker>) => {
   if ('open' in m) { place = new Place(m.open); place.open().catch((err) => post({ error: why(err), fatal: true })); }
   else if ('want' in m) place?.wants(m.want);
   else if ('rest' in m) { resting = m.rest; if (resting) place?.wants([]); }
-  else place?.far(m.far[0], m.far[1]).catch(() => undefined);
+  else place?.far(m.far[0], m.far[1], m.far[2]).catch(() => undefined);
 };

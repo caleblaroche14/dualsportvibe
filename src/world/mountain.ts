@@ -1,6 +1,7 @@
 import { clamp, lerp, smoothstep } from '../physics/math';
 import type { Road } from '../roads/build';
 import { makeNoise, mulberry, type Plant } from './demoTrack';
+import type { Hill } from './hillclimb';
 import type { Terrain } from './terrain';
 import { SPECIES, TreeSet } from './trees';
 
@@ -32,10 +33,10 @@ const SPRINGS: [number, number][] = [[-0.42, 330], [0.3, 420], [Math.PI + 0.38, 
 
 export interface Sample { x: number; z: number; tx: number; tz: number; h: number; grade: number; bank: number; section: number; half: number; paved: boolean }
 export interface Stream { x: number[]; z: number[]; bed: number[]; /** Half width to draw the water, wider at fords. */ wide: number[] }
-export type Cover = (x: number, z: number, y: number, out: { grass: number; tall: number; fern: number; flower: number; crop: number }) => void;
+export type Cover = (x: number, z: number, y: number, out: { grass: number; tall: number; fern: number; flower: number; crop: number; r?: number; g?: number; b?: number }) => void;
 export interface Mountain {
   /** The paved stretch. The rest is painted into the ground. */
-  road: Road; line: Sample[]; streams: Stream[];
+  road?: Road; line: Sample[]; streams: Stream[];
   /** Rocks and bushes. */
   plants: Plant[];
   trees: TreeSet;
@@ -44,6 +45,8 @@ export interface Mountain {
   /** Road sample index of each stream crossing. */
   fords: number[];
   start: { x: number; z: number; yaw: number };
+  /** Set when this is a random hillclimb instead. */
+  hill?: Hill;
   /** Name of the stretch of road at a point, or undefined off the road. */
   where(x: number, z: number): string | undefined;
 }
@@ -120,7 +123,7 @@ function smoothRing(v: number[], reach: number) {
   return v.map((_, i) => { let s = 0, w = 0; for (let k = -reach; k <= reach; k++) { const a = 1 - Math.abs(k) / (reach + 1); s += a * v[(i + k + n) % n]; w += a; } return s / w; });
 }
 
-export function buildMountain(t: Terrain, seed = 5): Mountain {
+export function buildMountain(t: Terrain, seed = 5): Mountain & { road: Road } {
   t.reset(CELLS, 1);
   const { n, heights, surfaces } = t, noise = makeNoise(seed), half = CELLS / 2;
 

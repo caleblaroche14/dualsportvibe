@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countersteer, rig } from './helpers';
+import { rig } from './helpers';
 import { HELP } from '../src/physics/rider';
 import { approach } from '../src/physics/math';
 import { Terrain } from '../src/world/terrain';
@@ -83,7 +83,7 @@ function lap(bike: number, top: number) {
     const u = line[(at + Math.round((4.5 + m.speed * 1.05) / 2)) % n], dx = u.x - u.tz * lane(u) - m.pos.x, dz = u.z + u.tx * lane(u) - m.pos.z;
     const need = (2 * (-dx * m.heading.z + dz * m.heading.x)) / (dx * dx + dz * dz);
     lean = approach(lean, Math.max(-0.55, Math.min(0.55, Math.atan((m.speed ** 2 * need) / 9.81))), 2.2 / 120);
-    i.steer = bars = approach(bars, countersteer(m, lean), 20 / 120);
+    i.steer = bars = approach(bars, Math.max(-1, Math.min(1, lean / 0.7 + (lean - m.lean) * 0.8)), 8 / 120);
   });
   if (b.crashed) log.push(`crashed "${b.crashed}" at ${at} (${w.where(b.pos.x, b.pos.z)}, near ford ${fords.some((f) => Math.abs(f - at) < 15)}) ${b.speed.toFixed(0)} m/s`);
   console.log(`> lap bike ${bike} top ${top}: ${done}/${n} samples, furthest from the middle ${off.toFixed(1)} m, fastest ${fast.toFixed(1)} m/s ${log}`);

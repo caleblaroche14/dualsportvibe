@@ -3,7 +3,6 @@ import type { BikeSpec } from '../physics/specs';
 import { LIMB, PARTS, type Part } from '../physics/ragdoll';
 import { seat } from '../physics/seat';
 import type { Pose } from './pose';
-import type { BikeModel } from './bikeModel';
 import { std } from './bikeModel';
 
 const V = () => new THREE.Vector3();
@@ -73,7 +72,8 @@ export class RiderModel {
 
   set headVisible(v: boolean) { this.head.visible = v; this.limbs.neck.visible = v; }
 
-  update(p: Pose, bike: BikeModel, o: { attached: boolean; feet: number; push: number; steer: number; dt: number }) {
+  dispose() { this.root.removeFromParent(); this.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); }
+  update(p: Pose, bike: { grips: THREE.Vector3[] }, o: { attached: boolean; feet: number; push: number; steer: number; dt: number }) {
     const [cx, cy] = this.spec.com;
     if (o.attached) {
       this.root.position.copy(p.pos);

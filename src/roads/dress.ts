@@ -5,6 +5,7 @@ import { KIND, SPECIES } from '../world/trees';
 import { boxAround, raise, type Mass } from './buildings';
 import { fill, smoother, streamLevel, type Ground, type Region } from './build';
 import { LAND, type Cover, type Look } from './cover';
+import { roadside, type Roadside } from './roadside';
 import { boxOf, meets, type Box, type Building } from './osm';
 
 /** Metres per square of the cover grids. */
@@ -14,11 +15,11 @@ export interface Skin {
   x0: number; z0: number; m: number;
   /** Ground colour (sRGB) and how closed the tree canopy is. */
   tint: Uint8Array;
-  /** Short grass, tall grass, crops, flowers. */
+  /** Short grass, tall grass, crops (and how high they stand), flowers. */
   grow: Uint8Array;
 }
 export interface Sheet { pos: Float32Array; flow: Float32Array; idx: Uint32Array }
-export interface Dress { trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; water: Sheet; houses: number }
+export interface Dress { trees: Float32Array; seats: Float32Array; skin: Skin; masses: Mass[]; walls: Float32Array; water: Sheet; houses: number; side: Roadside }
 
 /** The same number between 0 and 1 for the same spot, every time. */
 function dice(i: number, j: number, salt: number) {
@@ -28,6 +29,25 @@ function dice(i: number, j: number, salt: number) {
 const patches = makeNoise(77);
 /** Distance between tree spots in closed forest. */
 const SPACING = 4.1;
+/** Ways a parcel of farmland is worked: how common, its colour, how tall it stands (0: no crop, 1: tall corn) and its flowers. */
+const FARMING: { share: number; tint: [number, number, number]; tall: number; grass: number; flower: number; bales?: boolean }[] = [
+  { share: 0.17, tint: [104, 134, 58], tall: 1, grass: 0, flower: 0 }, // corn
+  { share: 0.13, tint: [204, 172, 96], tall: 0.52, grass: 0, flower: 0 }, // ripe grain
+  { share: 0.12, tint: [92, 138, 62], tall: 0.34, grass: 0, flower: 0 }, // beans
+  { share: 0.13, tint: [190, 174, 106], tall: 0, grass: 0.4, flower: 0, bales: true }, // cut hay
+  { share: 0.12, tint: [118, 90, 64], tall: 0, grass: 0.03, flower: 0 }, // ploughed
+  { share: 0.18, tint: [122, 150, 74], tall: 0, grass: 0.95, flower: 0.12 }, // pasture
+  { share: 0.09, tint: [156, 156, 88], tall: 0, grass: 0.6, flower: 0.9 }, // wild meadow
+  { share: 0.06, tint: [196, 188, 58], tall: 0.44, grass: 0, flower: 0.5 }, // rape in flower
+];
+/** Which parcel of land a spot is in, what's grown there, and how far its edge is (m). Fields are laid out at their own angle in each neighbourhood. */
+export function parcelAt(x: number, z: number) {
+  const bend = patches(x / 900 + 31, z / 900, 1) * 0.5, turn = (Math.round(patches(x / 5200, z / 5200 + 9, 1) * 4) / 4) * 1.4 + bend * 0.06, c = Math.cos(turn), s = Math.sin(turn);
+  const u = x * c + z * s, v = z * c - x * s, row = Math.floor(v / 230), rv = dice(row, 5, 31), long = 110 + rv() * 190, slip = rv() * long, i = Math.floor((u + slip) / long), rnd = dice(i, row, 9), p = rnd();
+  let k = 0, sum = 0; for (; k < FARMING.length - 1; k++) { sum += FARMING[k].share; if (p < sum) break; }
+  const a = u + slip - i * long, b = v - row * 230;
+  return { ...FARMING[k], edge: Math.min(a, long - a, b, 230 - b), hedge: rnd() };
+}
 
 /** Put everything on a square of ground. Only what stands inside `page` is kept, so pages never repeat each other. */
 export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefined, region: Region, page: Box): Dress {
@@ -57,7 +77,8 @@ export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefine
   const quarters = [0, 1, 2, 3].map((q) => raise(block.filter((b) => { const [x, z] = mid(b); return inPage(x, z) && +(x >= (page[0] + page[2]) / 2) + 2 * +(z >= (page[1] + page[3]) / 2) === q; }), (x, z) => t.heightAt(x, z), { tiles: lat > 34 && lat < 47.5 && lon > -10 && lon < 30 }));
   const walls = Float32Array.from(quarters.flatMap((q) => [...q.walls]));
 
-  // ---- trees, as thick as the photo shows them
+  // ---- trees, as thick as the photo shows them. Every stand has its own kind, age and floor
+  const autumn = Math.abs(lat) > 39 && Math.abs(lat) < 52 && (lon > -98 && lon < -60 || lon > 125 && lon < 146), rockies = lon < -100 && lon > -125 && lat > 34, south = Math.abs(lat) < 28, warmDry = lat > 32 && lat < 45 && lon > -10 && lon < 42;
   const wood = new Uint8Array(m * m); region.mark('wood', x0, z0, m, CELL, wood, 1);
   const crown = new Uint8Array(m * m), needles = new Uint8Array(m * m);
   for (const a of region.areas) if (a.needles !== undefined && meets(a.box, all)) fill(a.seg, x0 + CELL / 2, z0 + CELL / 2, m, CELL, needles, a.needles ? 1 : 2);
@@ -84,15 +105,28 @@ export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefine
     const cold = clamp((Math.abs(lat) - 40) / 13 + Math.max(0, e - 700) / 1100, 0.06, 0.97), evergreen = leaf === 1 ? 0.95 : leaf === 2 ? 0.05 : clamp(cold + stand * 0.7 + arid * 0.5, 0.03, 0.97);
     if (q >= 0 && r < 0.012) return KIND.snag;
     if (redwoods && e < 900 && stand > -0.1 && r < 0.2) return KIND.giant;
-    if (rnd() > evergreen) return rnd() < clamp(0.25 + (Math.abs(lat) - 38) / 30 + stand * 0.5, 0.05, 0.75) ? KIND.birch : KIND.maple;
+    const mix = patches(x / 260 + 50, z / 260, 2) + (rnd() - 0.5) * 0.35; // which neighbours a stand grows with
+    if (south && e < 700 && arid < 0.5 && rnd() < 0.3 + mix) return KIND.palm;
+    if (arid > 0.55 && lat > 29 && lat < 35 && lon < -109 && lon > -115 && e < 1300) return rnd() < 0.45 ? KIND.cactus : KIND.juniper;
+    if (arid > 0.4 && rnd() < 0.6 + mix * 0.6) return KIND.juniper;
+    if (warmDry && e < 800) { if (mix > 0.22) return KIND.cypress; if (mix < -0.05 && leaf !== 1) return KIND.oak; }
+    if (rockies && e > 1700 && mix > 0.2 && leaf !== 1) return KIND.aspen;
+    if (rnd() > evergreen) {
+      if (autumn && mix > 0.08 && rnd() < 0.62) return KIND.autumn;
+      if (mix < -0.12 && Math.abs(lat) < 50 && rnd() < 0.75) return KIND.oak;
+      return rnd() < clamp(0.25 + (Math.abs(lat) - 38) / 30 + stand * 0.5, 0.05, 0.75) ? KIND.birch : KIND.maple;
+    }
+    if (e > 1200 && Math.abs(lat) > 43 && mix > 0.24) return KIND.larch;
     return arid > 0.4 ? KIND.pine : e > 1500 || Math.abs(lat) > 52 ? (rnd() < 0.72 ? KIND.spruce : KIND.fir) : stand > 0.12 ? KIND.spruce : rnd() < 0.6 ? KIND.pine : KIND.fir;
   };
   scatter(SPACING, 1, (x, z, q, rnd) => {
-    const d = canopy(x - x0, z - z0) / 255;
+    let d = canopy(x - x0, z - z0) / 255; const age = patches(x / 120 + 200, z / 120, 2);
+    // A soft photo can't show clearings and thickets, so they're filled in.
+    if (!look?.sharp) d *= clamp(0.95 + patches(x / 95, z / 95 + 300, 2) * 1.3, 0.12, 1.15);
     if (rnd() > d || taken[q] || g.surfaces[q] > 2 || g.level[q] > -1e9) return;
     const y = t.heightAt(x, z), kind = pick(x, z, q, y + base, rnd), sp = SPECIES[kind];
     // Trees in the open spread out; dry country and high ground keep them small.
-    const size = (0.68 + rnd() ** 1.5 * 0.7) * (d < 0.4 ? 0.85 : 1) * (1 - 0.62 * arid) * (1 - 0.35 * smoothstep(1700, 2500, (y + base) * (Math.abs(lat) > 40 ? 1.15 : 0.8)));
+    const size = (0.68 + rnd() ** 1.5 * 0.7) * clamp(1.02 + age * 0.75, 0.62, 1.42) * (d < 0.4 ? 0.85 : 1) * (1 - 0.62 * arid) * (1 - 0.35 * smoothstep(1700, 2500, (y + base) * (Math.abs(lat) > 40 ? 1.15 : 0.8)));
     if (kind === KIND.giant && rnd() > 0.45) return;
     if (g.gap[q] < (kind === KIND.spruce || kind === KIND.fir ? 0.9 + 0.55 * sp.far.w * size : 1.7 + sp.trunk * size) + (kind === KIND.giant ? 0.9 : 0)) return;
     put(x, z, size, rnd() * 6.283, kind);
@@ -100,36 +134,37 @@ export function dress(g: Ground, t: Terrain, cover: Cover, look: Look | undefine
   scatter(5.5, 2, (x, z, q, rnd) => {
     if (taken[q] || g.surfaces[q] > 2 || g.level[q] > -1e9 || g.gap[q] < 1.2) return;
     const d = canopy(x - x0, z - z0) / 255, l = land(x, z), r = rnd(), steep = 1 - up(x, z);
-    const rock = (l === LAND.bare ? 0.1 : 0.006) + smoothstep(0.12, 0.35, steep) * 0.16, scrub = l === LAND.crops ? 0.004 : l === LAND.built ? 0.06 : l === LAND.range ? 0.16 + arid * 0.3 : l === LAND.bare ? 0.05 + arid * 0.1 : l === LAND.wet ? 0.3 : 0.05 + d * 0.16;
-    if (r < rock) put(x, z, 0.5 + rnd() ** 3 * 3.4, rnd() * 6.283, KIND.boulder);
-    else if (r < rock + scrub) put(x, z, (0.6 + rnd() * 0.9) * (arid > 0.4 ? 0.8 : 1), rnd() * 6.283, arid > 0.4 ? KIND.sage : KIND.bush);
+    const rock = (l === LAND.bare ? 0.1 : 0.006) + smoothstep(0.12, 0.35, steep) * 0.16, crag = patches(x / 60 + 90, z / 60, 2), hedge = l === LAND.crops && parcelAt(x, z), hedged = hedge && hedge.edge < 3.2 && hedge.hedge > 0.55, scrub = hedged ? 0.75 : l === LAND.crops ? 0.004 : l === LAND.built ? 0.06 : l === LAND.range ? 0.16 + arid * 0.3 : l === LAND.bare ? 0.05 + arid * 0.1 : l === LAND.wet ? 0.3 : 0.05 + d * 0.16;
+    if (hedged && rnd() < 0.24 && g.gap[q] > 4) return put(x, z, 0.55 + rnd() * 0.5, rnd() * 6.283, pick(x, z, q, t.heightAt(x, z) + base, rnd));
+    if (r < rock + (crag > 0.42 && l !== LAND.crops && l !== LAND.built ? (crag - 0.42) * 1.1 : 0)) return put(x, z, 0.5 + rnd() ** 3 * (crag > 0.42 ? 5.5 : 3.4), rnd() * 6.283, KIND.boulder);
+    if (r < rock + scrub) put(x, z, (0.6 + rnd() * 0.9) * (arid > 0.4 ? 0.8 : 1), rnd() * 6.283, arid > 0.4 ? KIND.sage : KIND.bush);
   });
   const field = new Uint8Array(m * m); region.mark('field', x0, z0, m, CELL, field, 1);
-  /** Farmland is worked in parcels: some in crop, some in cut hay, some in grass. */
-  const parcel = (x: number, z: number) => dice(Math.floor((x + patches(z / 400, 3, 1) * 60) / 210), Math.floor(z / 260), 9)();
   scatter(27, 3, (x, z, q, rnd) => {
     if (land(x, z) !== LAND.crops || taken[q] || g.surfaces[q] > 0 || g.gap[q] < 5 || canopy(x - x0, z - z0) > 60) return;
-    const p = parcel(x, z);
-    if (p > 0.6 && p < 0.78 && rnd() < 0.5) put(x, z, 0.9 + rnd() * 0.2, rnd() * 6.283, KIND.bale);
+    const p = parcelAt(x, z);
+    if (p.bales && p.edge > 6 && rnd() < 0.5) put(x, z, 0.9 + rnd() * 0.2, rnd() * 6.283, KIND.bale);
   });
 
   // ---- ground colour and undergrowth
   const tint = new Uint8Array(m * m * 4), grow = new Uint8Array(m * m * 4), gain = look?.sharp === false ? 1.62 : 1.12;
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    const c = j * m + i, x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, l = cover.land[c], d = crown[c] / 255, o = cover.open[c] / 255, p = parcel(x, z), farm = l === LAND.crops || field[c] === 1;
+    const c = j * m + i, x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, l = cover.land[c], d = crown[c] / 255, o = cover.open[c] / 255, farm = l === LAND.crops || field[c] === 1, p = farm ? parcelAt(x, z) : undefined;
     if (look) {
       const [r, gr, b] = [look.rgb[c * 3], look.rgb[c * 3 + 1], look.rgb[c * 3 + 2]], grey = (r + gr + b) / 3, more = (v: number) => clamp((grey + (v - grey) * 1.45) * gain, 0, 255);
       // Photo shadows are blue and look like paint on the ground, so hold the blue down.
       const R = more(r), G = more(gr); tint[c * 4] = R; tint[c * 4 + 1] = G; tint[c * 4 + 2] = Math.min(more(b), Math.max(R, G) * 0.78);
-    } else tint.set(farm ? (p < 0.6 ? [128, 140, 78] : [176, 160, 104]) : l === LAND.bare ? [172, 150, 122] : l === LAND.snow ? [235, 238, 242] : arid > 0.4 ? [168, 150, 112] : [122, 138, 82], c * 4);
+    } else tint.set(p ? p.tint : l === LAND.bare ? [172, 150, 122] : l === LAND.snow ? [235, 238, 242] : arid > 0.4 ? [168, 150, 112] : [122, 138, 82], c * 4);
+    if (p && look && d < 0.3 && p.edge > 2) { const lum = (tint[c * 4] + tint[c * 4 + 1]) / (p.tint[0] + p.tint[1]), k = clamp(lum, 0.7, 1.35); for (let b = 0; b < 3; b++) tint[c * 4 + b] += (Math.min(255, p.tint[b] * k) - tint[c * 4 + b]) * 0.55; }
     tint[c * 4 + 3] = crown[c];
-    const lush = 1 - 0.7 * arid, rows = farm && p < 0.6 && d < 0.3 && o > 0.4;
-    grow[c * 4] = 255 * clamp(l === LAND.bare || l === LAND.snow ? 0.08 : l === LAND.built ? o * 0.7 : Math.max(o * 0.85, d * 0.6) * lush, 0, 1);
-    grow[c * 4 + 1] = 255 * (farm ? (p < 0.78 ? 0.04 : 0.6) : l === LAND.range || l === LAND.wet ? 0.5 * lush : l === LAND.built ? 0.02 : 0.2 * (1 - d) * lush);
-    grow[c * 4 + 2] = rows ? 255 : 0;
-    grow[c * 4 + 3] = 255 * (l === LAND.range ? 0.35 * lush : l === LAND.built || farm ? 0.03 : 0.12 * lush);
+    const lush = 1 - 0.7 * arid, rows = p && p.tall && d < 0.3 && o > 0.4 && p.edge > 1.5, wild = patches(x / 75 + 400, z / 75, 2), thick = clamp(0.9 + wild * 1.2, 0.25, 1.5);
+    grow[c * 4] = 255 * clamp(l === LAND.bare || l === LAND.snow ? 0.08 : l === LAND.built ? o * 0.7 : p && d < 0.3 ? p.grass * thick : Math.max(o * 0.85, d * 0.6) * lush * thick, 0, 1);
+    grow[c * 4 + 1] = 255 * clamp(p ? (p.bales || p.tall ? 0.03 : p.grass * 0.45 * thick) : l === LAND.range || l === LAND.wet ? 0.5 * lush * thick : l === LAND.built ? 0.02 : 0.2 * (1 - d) * lush * thick, 0, 1);
+    grow[c * 4 + 2] = rows ? 255 * p.tall : 0;
+    grow[c * 4 + 3] = 255 * clamp(p ? p.flower : l === LAND.built ? 0.03 : (l === LAND.range ? 0.35 : 0.12) * lush * Math.max(0.1, 1 + patches(x / 48, z / 48 + 700, 1) * 3), 0, 1);
   }
-  return { trees: Float32Array.from(trees), seats: Float32Array.from(seats), skin: { x0, z0, m, tint, grow }, masses: quarters.map((q) => q.mass).filter((q) => q.pos.length), walls, water: surface(g, t, page), houses: houses.length };
+  const side = roadside(g, t, region, page, land, (x, z) => canopy(x - x0, z - z0) / 255, taken);
+  return { side, trees: Float32Array.from(trees), seats: Float32Array.from(seats), skin: { x0, z0, m, tint, grow }, masses: quarters.map((q) => q.mass).filter((q) => q.pos.length), walls, water: surface(g, t, page), houses: houses.length };
 }
 
 /** Houses for built-up land with streets but no mapped buildings. */
@@ -215,7 +250,11 @@ export function toneOf(find: (x: number, z: number) => Skin | undefined): Tone {
     if (surface === 3) { c[0] *= 0.62; c[1] *= 0.62; c[2] *= 0.62; }
     if (surface !== 0) return;
     const shade = v[3] / 255;
-    if (far) mix(0.05, 0.085, 0.028, shade * 0.88); else mix(0.12, 0.11, 0.05, shade * 0.8);
+    if (shade < 0.02) return;
+    // Treetops from afar drift from blue-green to gold; the floor close by goes from needles to moss to old leaves.
+    const a = patches(x / 170, z / 170 + 80, 2), b = patches(x / 38 + 60, z / 38, 2);
+    if (far) mix(0.05 + a * -0.03 + b * 0.012, 0.085 + b * 0.015, 0.028 - a * -0.012, shade * 0.88);
+    else if (b > 0.12) mix(0.075, 0.105, 0.032, shade * 0.8); else if (b < -0.2) mix(0.175, 0.105, 0.05, shade * 0.8); else mix(0.125, 0.105, 0.052, shade * 0.8);
   };
 }
 /** Smoothly read four bytes a square. */

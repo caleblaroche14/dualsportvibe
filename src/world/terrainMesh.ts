@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { enhance, GRAIN } from '../graphics/materials';
+import { SIGHT } from '../graphics/settings';
 import { SURFACES } from '../physics/world';
 import { clamp } from '../physics/math';
 import type { Rect, Terrain } from './terrain';
@@ -9,7 +10,7 @@ const LODS = [1, 2, 4];
 const FAR = 8; // cells per quad beyond the detailed ring
 
 /** Which ground picture each surface uses in Graphics V2: grass, dirt, sand, gravel. */
-const LAYER = [0, 1, 2, 3, 3, 2, 3];
+export const LAYER = [0, 1, 2, 3, 3, 2, 3, 1, 1];
 const TONE: [number, number, number] = [0, 0, 0];
 /** Far ground is drawn in blocks of GROUP x GROUP chunks, with BLOCK_STEP cells per quad. */
 const GROUP = 4, BLOCK_STEP = 16;
@@ -35,7 +36,7 @@ export class TerrainMesh {
   private off: () => void;
 
   /** `see`: nothing further off than this is drawn. `paged`: starts empty, and ground arrives through `addPage`. */
-  constructor(private t: Terrain, flat = false, private see = Infinity, private paged = false) {
+  constructor(private t: Terrain, flat = false, public see = Infinity, private paged = false) {
     const per = paged ? 0 : Math.floor(t.cells / CHUNK);
     this.ring = flat ? 0 : 260 * Math.max(1, t.cell); // flat ground has no detail to add
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
@@ -86,14 +87,14 @@ export class TerrainMesh {
     this.dirty.clear();
     const wanted: [number, Chunk][] = [];
     for (const c of this.chunks) {
-      const d = Math.hypot(camera.x - c.x, camera.z - c.z);
-      if (d < this.ring && !c.near && this.ready(c)) wanted.push([d, c]);
-      else if (d > this.ring * 1.3 && c.near) { c.near.dispose(); c.near = undefined; }
+      const d = Math.hypot(camera.x - c.x, camera.z - c.z), ring = this.ring * SIGHT.detail;
+      if (d < ring && !c.near && this.ready(c)) wanted.push([d, c]);
+      else if (d > ring * 1.3 && c.near) { c.near.dispose(); c.near = undefined; }
       this.show(c, d);
       c.mesh.visible = d < this.see + CHUNK * this.t.cell;
     }
     for (const b of this.blocks) {
-      const d = Math.hypot(camera.x - b.x, camera.z - b.z), far = d > 620 * this.t.cell;
+      const d = Math.hypot(camera.x - b.x, camera.z - b.z), far = d > Math.max(620, 520 * SIGHT.detail) * this.t.cell;
       b.mesh.visible = far && d < this.see + CHUNK * GROUP * this.t.cell;
       if (far) for (const c of b.chunks) c.mesh.visible = false;
     }
@@ -152,7 +153,7 @@ export class TerrainMesh {
 
 const PAGE_CHUNKS = 16;
 /** Vertices of one piece of ground, ready to draw. */
-export interface Patch { pos: Float32Array; nor: Float32Array; col: Float32Array; /** Share of grass, dirt, sand and gravel at each point, for Graphics V2. */ kind: Uint8Array; /** Up close only: metres (x 256) from the middle of the dirt road here, its half width, and 1 if it's dirt rather than gravel. */ lane?: Int16Array }
+export interface Patch { pos: Float32Array; nor: Float32Array; col: Float32Array; /** Share of grass, dirt, sand and gravel at each point, for Graphics V2. */ kind: Uint8Array; /** Up close only: metres (x 256) from the middle of the dirt road here, its half width, 1 to 2 (x 256) by the colour of its earth, below 0 if it's gravel, and how muddy (x 256). */ lane?: Int16Array }
 /** All the far views of a 1024 m page: 16 x 16 chunks, then 4 x 4 blocks. `edge` is where the page starts in `t`. */
 export function pagePatches(t: Terrain, edge: number): Patch[] {
   const out: Patch[] = [];
@@ -165,7 +166,7 @@ export function pagePatches(t: Terrain, edge: number): Patch[] {
 export function groundPatch(t: Terrain, i0: number, j0: number, step: number, cells: number, pos?: Float32Array, nor?: Float32Array, col?: Float32Array, kinds?: Uint8Array): Patch {
   const Q = cells / step, skirt = step > FAR ? 22 : step > 1 ? 7 : 1.2, count = ((Q + 1) ** 2 + 4 * (Q + 1)) * 3, far = step > 1;
   pos ??= new Float32Array(count); nor ??= new Float32Array(count); col ??= new Float32Array(count); kinds ??= new Uint8Array((count / 3) * 4); kinds.fill(0);
-  const lane = step === 1 && t.lane ? new Int16Array((count / 3) * 4) : undefined, road = [0, 0, 0];
+  const lane = step === 1 && t.lane ? new Int16Array((count / 3) * 4) : undefined, road = [0, 0, 0, 0];
   const n = t.n, h = t.heights, at = (i: number, j: number) => t.index(clamp(i, 0, n - 1), clamp(j, 0, n - 1)), H = (i: number, j: number) => h[at(i, j)];
   let k = 0;
   const put = (a: number, b: number, drop: number) => {
@@ -193,7 +194,8 @@ export function groundPatch(t: Terrain, i0: number, j0: number, step: number, ce
       t.tone(pos[o], pos[o + 2], y, dy * l, TONE, far, kind);
       col[o] = TONE[0]; col[o + 1] = TONE[1]; col[o + 2] = TONE[2];
     }
-    if (lane && t.lane!(pos[o], pos[o + 2], road)) { lane[k * 4] = road[0] * 256; lane[k * 4 + 1] = road[1] * 256; lane[k * 4 + 2] = road[2] === 3 ? 0 : 1; }
+    if (lane && t.lane!(pos[o], pos[o + 2], road)) { lane[k * 4] = road[0] * 256; lane[k * 4 + 1] = road[1] * 256; lane[k * 4 + 2] = (road[2] === 3 ? -256 : 256) * (1 + road[3]); }
+    if (lane) { let mud = 0; for (let q = 0; q < 5; q++) { const id = t.surfaces[at(i + (q === 1 ? 1 : q === 2 ? -1 : 0), j + (q === 3 ? 1 : q === 4 ? -1 : 0))]; mud += id === 7 ? 51 : id === 8 ? 22 : 0; } lane[k * 4 + 3] = mud; }
     k++;
   };
   for (let j = 0; j <= Q; j++) for (let i = 0; i <= Q; i++) put(i, j, 0);

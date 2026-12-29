@@ -3,6 +3,7 @@ import { clamp, smoothstep } from '../physics/math';
 import { SURFACES, type Obstacle, type Surface, type World } from '../physics/world';
 
 import type { LaneAt } from './lanes';
+import { Mire } from './mire';
 
 export interface Rect { x0: number; z0: number; x1: number; z1: number }
 /** Changes the colour of ground at a place: height, how level (1 = flat), colour, and whether it's seen from afar. */
@@ -40,7 +41,7 @@ export class Terrain implements World {
     this.heights = heights ?? new Float32Array(this.n * this.n);
     this.surfaces = surfaces ?? new Uint8Array(this.n * this.n);
     this.cx = this.cz = this.i0 = this.j0 = 0; this.wrap = -1;
-    this.tone = this.findObstacles = this.lane = undefined;
+    this.traffic = this.tone = this.findObstacles = this.lane = undefined; this.mire.clear();
     this.setObstacles([]);
   }
   /** Become a square window, `n` metres across (a power of two), that can slide over an endless world. */
@@ -69,6 +70,10 @@ export class Terrain implements World {
   tone?: Tone;
   /** Finds the unpaved road at a place, for drawing its ruts. */
   lane?: LaneAt;
+  /** Rain, puddles and stirred-up mud. */
+  readonly mire = new Mire();
+  /** Cars on the roads. */
+  traffic?: World['traffic'];
   /** Finds obstacles some other way than the built-in grid, for worlds with a great many. */
   findObstacles?: (x: number, z: number) => readonly Obstacle[];
   toGrid(v: number, mid = 0) { return (v - mid + this.size / 2) / this.cell; }

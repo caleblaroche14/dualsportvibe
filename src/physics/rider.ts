@@ -335,8 +335,8 @@ export class RiderBrain {
 
   /** The most gas that keeps the front tyre pressed down enough to steer, and the rear from spinning up. */
   private plantedGas(b: Motorcycle, inp: RiderInput, strength: number) {
-    const s = b.spec, e = s.engine, m = s.mass + s.rider.mass, L = s.wheelbase, G = b.drive.ratio();
-    if (!G || b.airborne) return 1;
+    const s = b.spec, m = s.mass + s.rider.mass, L = s.wheelbase;
+    if (!b.drive.gear || b.airborne) return 1;
     const front = (s.mass * s.com[0] + s.rider.mass * s.rider.pos[0]) / (m * L);
     const high = (s.mass * s.com[1] + s.rider.mass * (s.rider.pos[1] + 0.05)) / m;
     const turning = Math.max(Math.abs(inp.steer), smoothstep(0.03, 0.2, Math.abs(b.lean)));
@@ -344,8 +344,7 @@ export class RiderBrain {
     const lift = ((front - keep) * m * 9.81 * L) / high;
     const rear = b.wheels[1], using = Math.min(1, Math.tan(Math.min(1.2, Math.abs(b.lean))) / Math.max(rear.mu, 0.1));
     const spin = (0.9 - 0.25 * strength) * rear.mu * m * 9.81 * (1 - keep) * Math.sqrt(Math.max(0.03, 1 - using * using));
-    const full = (curve(e.torque, b.drive.rpm) * G * e.efficiency) / s.rear.radius;
-    const fill = clamp(Math.min(lift, spin) / Math.max(full, 1), 0, 1);
+    const fill = b.drive.fill(Math.min(lift, spin), s.rear.radius);
     return 1 - (1 - fill) ** (2 / 3); // undo the throttle butterfly's curve
   }
 

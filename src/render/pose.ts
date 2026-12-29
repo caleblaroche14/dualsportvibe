@@ -30,6 +30,7 @@ export class Pose {
     b.doll.forEach((o, i) => { const f = a.doll[i] ?? o; this.doll[i].x.lerpVectors(f.x, o.x, t); this.doll[i].q.slerpQuaternions(f.q, o.q, t); });
     return this;
   }
+  setDoll(n: number, f: (i: number, x: Vector3, q: Quaternion) => void) { this.size(n); this.doll.forEach((o, i) => f(i, o.x, o.q)); }
   private size(n: number) { while (this.doll.length < n) this.doll.push({ x: new Vector3(), q: new Quaternion() }); this.doll.length = n; }
   copy(o: Pose) { return this.lerp(o, o, 0); }
 }

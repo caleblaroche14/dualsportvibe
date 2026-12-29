@@ -1,7 +1,7 @@
 import type { Motorcycle } from '../physics/motorcycle';
 import { Frame, mercX, mercY, unmercX, unmercY, type LatLon } from '../roads/geo';
 import type { Terrain } from '../world/terrain';
-import { arrow, bearing, Painting, type MapWorld } from './miniMap';
+import { arrow, bearing, dot, Painting, type MapWorld } from './miniMap';
 
 const AROUND = 40075016;
 
@@ -74,6 +74,11 @@ export class BigMap {
     g.setTransform(d, 0, 0, d, 0, 0);
     g.fillStyle = this.frame ? '#d9d5cb' : '#3a3c36'; g.fillRect(0, 0, W, H);
     if (this.frame) this.streets(W, H); else this.country(W, H);
+    for (const q of this.world.cars?.() ?? []) dot(g, ...this.screen(q.x, q.z), 4);
+    for (const q of this.world.riders?.() ?? []) {
+      const [X, Y] = this.screen(q.x, q.z); dot(g, X, Y, 8, q.colour);
+      g.font = "700 17px 'Avenir Next Condensed', 'Roboto Condensed', sans-serif"; g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = 4; g.strokeStyle = 'rgb(20 18 14 / 0.85)'; g.strokeText(q.name, X + 14, Y); g.fillStyle = '#f7f4ec'; g.fillText(q.name, X + 14, Y);
+    }
     const [x, y] = this.screen(b.pos.x, b.pos.z), m = 34, ex = Math.max(m, Math.min(W - m, x)), ey = Math.max(m, Math.min(H - m, y));
     // Off the edge of the view: point the way back to the bike.
     if (ex !== x || ey !== y) { g.globalAlpha = 0.75; arrow(g, ex, ey, Math.atan2(x - W / 2, H / 2 - y), 1.6); g.globalAlpha = 1; return; }

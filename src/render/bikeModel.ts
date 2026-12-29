@@ -76,6 +76,7 @@ export class BikeModel {
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
 
+  dispose() { this.root.removeFromParent(); this.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); }
   update(p: Pose, braking: boolean) {
     const s = this.spec;
     this.root.position.copy(p.pos);

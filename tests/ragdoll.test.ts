@@ -3,7 +3,8 @@ import { Vector3 } from 'three';
 import type { World } from '../src/physics/world';
 import { fnWorld, holdSpeed, rig } from './helpers';
 
-const lowside = (v: number) => (t: number, i: any, b: any) => { holdSpeed(v)(t, i, b); if (b.crashed) i.throttle = 0; i.steer = t > 0.3 ? 1 : 0; };
+/** Lean it right over, then let go of it. */
+const lowside = (v: number) => (t: number, i: any, b: any) => { if (b.crashed) { i.throttle = 0; return; } holdSpeed(v)(t, i, b); i.steer = t > 0.3 ? 1 : 0; if (t > 0.9) b.crash('Lowside'); };
 const tree = (z: number): World => ({ ...fnWorld(undefined, 0), obstaclesNear: () => [{ x: 12, z, r: 0.2, h: 5 }] });
 
 /** Ride until thrown, then watch the whole tumble. */

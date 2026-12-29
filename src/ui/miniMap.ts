@@ -9,14 +9,18 @@ export interface MapWorld {
   has(x: number, z: number): boolean;
   /** Trees standing in the 8 m square round a spot. */
   trees(x: number, z: number): number;
-  roads(): Iterable<{ line: Float32Array; half: number; surface: number }>;
+  roads(): Iterable<{ line: Float32Array; half: number; surface: number; legal?: string }>;
   /** Building walls: x, z, x, z, height. */
   walls(): Iterable<Float32Array>;
+  /** Where cars are now. */
+  cars?(): Iterable<{ x: number; z: number }>;
+  /** The people riding along. */
+  riders?(): Iterable<{ x: number; z: number; name: string; colour: string }>;
 }
 
 const PX = 184, NEAR = 300;
-/** Ground colours by surface: grass, dirt, sand, gravel, tarmac, water, stream. */
-const GROUND = [[96, 116, 66], [150, 116, 76], [205, 184, 134], [146, 140, 128], [92, 92, 94], [70, 112, 138], [82, 124, 146]], WOOD = [50, 78, 44], UNKNOWN = [58, 60, 54];
+/** Ground colours by surface: grass, dirt, sand, gravel, tarmac, water, stream, mud, soft dirt. */
+const GROUND = [[96, 116, 66], [150, 116, 76], [205, 184, 134], [146, 140, 128], [92, 92, 94], [70, 112, 138], [82, 124, 146], [96, 66, 42], [128, 94, 60]], WOOD = [50, 78, 44], UNKNOWN = [58, 60, 54];
 
 /** A north-up picture of a square of country, painted a little at a time so riding never hitches. */
 export class Painting {
@@ -58,9 +62,9 @@ export class Painting {
     // Dark edges first, then the roads on top, so junctions join up.
     const near = [...w.roads()].filter(({ line: l }) => { for (let i = 0; i < l.length; i += 8) if (Math.abs(l[i] - x) < r + 60 && Math.abs(l[i + 1] - z) < r + 60) return true; return false; });
     g.lineCap = g.lineJoin = 'round';
-    for (const pass of [0, 1]) for (const { line: l, half, surface } of near) {
+    for (const pass of [0, 1]) for (const { line: l, half, surface, legal } of near) {
       const paved = surface === 4, wide = Math.max(paved ? 4.5 : 3, 2 * half * k);
-      g.lineWidth = pass ? wide : wide + 3; g.strokeStyle = pass ? (paved ? '#f3efe6' : '#e0a862') : 'rgb(30 27 20 / 0.7)';
+      g.lineWidth = pass ? wide : wide + 3; g.strokeStyle = pass ? (paved ? '#f3efe6' : legal ? '#e0703c' : '#e0a862') : 'rgb(30 27 20 / 0.7)';
       g.beginPath();
       for (let i = 0; i < l.length; i += 2) { const X = (l[i] - x + r) * k, Z = (l[i + 1] - z + r) * k; if (i) g.lineTo(X, Z); else g.moveTo(X, Z); }
       g.stroke();
@@ -75,6 +79,8 @@ export function arrow(g: CanvasRenderingContext2D, x: number, y: number, turn: n
   g.fillStyle = '#f0a02c'; g.strokeStyle = '#1c1509'; g.lineWidth = 3; g.lineJoin = 'round'; g.stroke(); g.fill();
   g.restore();
 }
+/** A car on the map. */
+export function dot(g: CanvasRenderingContext2D, x: number, y: number, r = 3, colour = '#f7f4ec') { g.fillStyle = colour; g.strokeStyle = '#1c1509'; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.fill(); }
 /** Heading, clockwise from north. */
 export const bearing = (b: Motorcycle) => Math.atan2(b.heading.x, -b.heading.z);
 
@@ -107,6 +113,9 @@ export class MiniMap {
     g.fillStyle = `rgb(${UNKNOWN})`; g.fillRect(0, 0, PX, PX);
     g.translate(c, c); g.rotate(-up);
     g.drawImage(p.canvas, (p.at.x - x) * k - s / 2, (p.at.z - z) * k - s / 2, s, s);
+    for (const q of this.world.cars?.() ?? []) if (Math.hypot(q.x - x, q.z - z) < r) dot(g, (q.x - x) * k, (q.z - z) * k);
+    // Friends too far away to fit sit on the rim, showing which way they are.
+    for (const q of this.world.riders?.() ?? []) { const d = Math.hypot(q.x - x, q.z - z), s = d > r * 0.93 ? (r * 0.93) / d : 1; dot(g, (q.x - x) * k * s, (q.z - z) * k * s, s < 1 ? 4 : 5.5, q.colour); }
     g.restore();
     g.strokeStyle = 'rgb(20 18 14 / 0.75)'; g.lineWidth = 4; g.beginPath(); g.arc(c, c, c - 2, 0, 7); g.stroke();
     const nx = c - Math.sin(up) * (c - 14), ny = c - Math.cos(up) * (c - 14);

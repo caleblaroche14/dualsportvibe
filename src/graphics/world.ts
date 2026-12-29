@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PHONE } from '../phone';
-import { bakeGround, bakeNoise } from './bake';
+import { bakeGround, bakeNoise, bakePuffs } from './bake';
 import { AIR } from './glsl';
 import { G, retouch } from './materials';
 import { Post } from './post';
@@ -28,13 +28,14 @@ export class Graphics {
   /** Call after the look or a dial changes. */
   apply() {
     const { gl, scene } = this, full = Math.min(devicePixelRatio, PHONE ? 1.4 : 2);
-    if (GFX.on && !this.baked) { this.baked = true; G.gNoise.value = bakeNoise(gl).texture; G.gGround.value = bakeGround(gl).texture; }
+    if (GFX.on && !this.baked) { this.baked = true; G.gNoise.value = bakeNoise(gl).texture; G.gPuffs.value = bakePuffs(gl).texture; G.gGround.value = bakeGround(gl).texture; }
+    G.gArt.value = +GFX.art; gl.toneMapping = GFX.art ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
     if (GFX.on) { this.read(); this.skylight(); }
     gl.setPixelRatio(GFX.on ? level.res(full) : full);
     if (!GFX.on) scene.environment = null;
     if (this.rain) this.rain.group.visible = GFX.on;
     scene.environmentIntensity = 0.62; // shade is much darker than sun outdoors
-    gl.toneMappingExposure = GFX.on ? 0.98 : 0.95;
+    gl.toneMappingExposure = GFX.art ? 0.8 : GFX.on ? 0.98 : 0.95;
     if (!GFX.on) this.post.rest();
     retouch();
   }
@@ -53,8 +54,10 @@ export class Graphics {
     G.gFlash.value = flash;
   }
   private read() { const w = WEATHER, n = w.now; G.gSkies.value.set(n.cloud, n.dark, n.fog, n.rain); G.gWet.value = w.wet; G.gFlash.value = w.flash; G.gWind.value = n.wind; }
-  render(camera: THREE.PerspectiveCamera, dt: number) {
-    if (!GFX.on) { this.gl.render(this.scene, camera); return; }
+  /** `other`: draw this instead of the world being ridden, in the same light. */
+  render(camera: THREE.PerspectiveCamera, dt: number, other?: THREE.Scene) {
+    if (other) { other.environment = this.scene.environment; other.environmentIntensity = this.scene.environmentIntensity; }
+    if (!GFX.on) { this.gl.render(other ?? this.scene, camera); return; }
     G.gTime.value += dt; this.since += dt;
     WEATHER.onStrike = (away) => { if (!this.calm.matches) this.rain!.strike(camera); this.thunder?.(away); };
     if (!this.rain) this.scene.add((this.rain = new Rain()).group);
@@ -64,6 +67,6 @@ export class Graphics {
     const a = this.litBy, b = G.gSkies.value, off = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z);
     if (off > 0.12 && this.since > 0.7 || off > 0.01 && this.since > 8) this.skylight();
     this.rain.update(WEATHER, camera, dt, this.gl, this.ground);
-    this.post.render(this.scene, camera);
+    this.post.render(other ?? this.scene, camera);
   }
 }

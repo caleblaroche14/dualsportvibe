@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PHONE } from './phone';
-import { GFX, LOOKS, saveGraphics } from './graphics/settings';
+import { FULL_VIEW, GFX, HAZE, LOOKS, lookNow, saveGraphics, saveSight, setLook, SIGHT } from './graphics/settings';
 import { WEATHER } from './graphics/weather';
 import { Graphics } from './graphics/world';
 import { touchControls } from './input/touch';
@@ -11,57 +11,69 @@ import { BlendBike } from './v3/bike';
 import { BikeAudio } from './audio/engineAudio';
 import { listen, type Ambience } from './audio/nature';
 import { Editor } from './editor/editor';
+import { HillBuilder } from './editor/hillBuilder';
 import { clearSaved, MOUNTAIN, loadSavedPlace, loadTerrain, savePlace, saveTerrain } from './editor/storage';
 import { Input, type Action } from './input/input';
-import { EasyBike } from './v2/bike';
-import { EasyInput } from './v2/input';
 import { Motorcycle } from './physics/motorcycle';
 import { BIKES } from './physics/specs';
 import type { Obstacle } from './physics/world';
-import { BikeModel } from './render/bikeModel';
+import { dressed } from './render/models';
+import { Garage } from './ui/garage';
+import { GARAGE, loadGarage, painted } from './garage/setup';
 import { CameraRig } from './render/cameras';
 import { Effects } from './render/effects';
 import { Pose } from './render/pose';
-import { RiderModel } from './render/riderModel';
 import { Frame } from './roads/geo';
 import type { PlaceRequest } from './roads/place';
 import { RoadMesh } from './roads/roadMesh';
 import { Hud } from './ui/hud';
-import { Menu, type Demo } from './ui/menu';
+import { Menu, type Demo, VERMONT } from './ui/menu';
 import { buildTuning } from './ui/tuning';
 import { buildDemo, scatter, type Plant } from './world/demoTrack';
 import { buildEndless, REPEAT, ROAD_NAME } from './world/endlessRoad';
 import { Grass } from './world/grass';
+import { Straight, ThereAndBack } from './traffic/route';
+import { Traffic, type Target } from './traffic/traffic';
+import { TrafficView } from './traffic/view';
+import { TRAFFIC } from './ui/prefs';
+import { planCourse, type Course } from './race/course';
+import { clock, enter, loadOwn, RaceHud, readBoard, saveOwn, today, type Board } from './race/board';
+import { RaceRun } from './race/run';
+import { CourseView } from './race/view';
+import { Group, pack, readLink, sameWhere, type Where } from './net/group';
+import { cssOf, Riders } from './render/riders';
 import { laneFinder } from './world/lanes';
+import { buildHill, FOOT } from './world/hillclimb';
+import { decode, designOf, encode, planOf, type Design } from './world/hillDesign';
 import { buildMountain, LAKE, PEAK, SHORE, type Mountain } from './world/mountain';
 import { Pages, type Edit } from './world/pages';
 import { Scenery, SUN } from './world/scenery';
 import { Terrain } from './world/terrain';
 import { TerrainMesh } from './world/terrainMesh';
 import { Forest, KIND, TreeSet } from './world/trees';
+import { stoneMesh } from './world/stones';
+import { Puddles } from './world/puddles';
 import { Water } from './world/water';
 
 const TICK = 1 / 120;
-/** How far you can see on the mountain (m). */
-const FAR_VIEW = 5500;
 /** Riding this far from where a real place was loaded starts a fresh map there (m), to keep numbers precise. */
 const TOO_FAR = 40000;
 
 /** Owns the loop and wires the systems together. Physics knows nothing about any of this. */
+const newSeed = () => 1 + Math.floor(Math.random() * 999999);
+
 export class Game {
   readonly terrain = new Terrain();
   bike!: Motorcycle;
   timeScale = 1;
   private bikeIndex = 0;
   private autoShift = false;
-  /** V1, raw physics; V2, easy; or V3, easy steering on the raw bike. */
+  /** V3, the main physics: easy steering on the raw bike. Or V1, real and close to impossible. */
   private mode: Mode = savedMode();
   private map = new MiniMap(this.terrain);
   private bigMap = new BigMap(this.terrain, () => this.input.release());
-  private easyInput = new EasyInput();
-  private easyShift = true;
   /** What the rider is doing, in whichever mode is on. */
-  private get rider() { return this.mode === 'v2' ? this.easyInput.rider : this.input.rider; }
+  private get rider() { return this.input.rider; }
   /** The demo track's middle, for getting back on it. */
   private demoLine?: { x: number; z: number; tx: number; tz: number }[];
   private renderer: THREE.WebGLRenderer;
@@ -79,17 +91,36 @@ export class Game {
   /** Riding the endless road: how far along x the scenery has been moved, and its tree trunks. */
   private endless?: { at: number; trunks: Obstacle[] };
   private mountain?: Mountain;
-  private water?: Water;
+  private water?: Water; private puddles?: Puddles;
   private forest?: Forest;
   private grass?: Grass;
   private around?: Ambience;
   private hearTimer = 0;
+  private traffic?: Traffic; private cars?: TrafficView;
+  private targets: Target[] = [{ x: 0, z: 0, vx: 0, vz: 0, r: 0.4 }];
+  /** Friends riding along, and drawing them. */
+  private group = new Group({
+    changed: () => this.company(), said: (s) => this.hud.toast(s, 2600),
+    follow: (w) => void this.goTo(w).then((ok) => { if (ok && this.menu.asking) this.showMenu(false); }), joined: (host, lead) => void this.joined(host, lead),
+    other: (m) => { const b = m.t === 'board' && readBoard(m.board); if (b && this.race?.course.id === b.course) this.post(b); },
+  });
+  private riders = new Riders();
+  /** The daily race, on the mountain's north face. */
+  private race?: { course: Course; run: RaceRun; view: CourseView; board: Board; near: boolean; until: number };
+  private raceHud = new RaceHud();
+  /** The tuning panel has been opened, so times are no longer comparable. */
+  private tuned = false;
+  /** The ground has been sculpted by hand, so it isn't what friends have. */
+  private edited = false;
   private loading = false;
   private whereTimer = 0;
   private effects = new Effects(this.terrain);
   private rig = new CameraRig(this.camera, this.terrain);
-  private bikeModel!: BikeModel;
-  private riderModel!: RiderModel;
+  private bikeModel!: ReturnType<typeof dressed>['bike'];
+  private riderModel!: ReturnType<typeof dressed>['rider'];
+  private garage: Garage;
+  /** How the bike stands while it's being worked on. */
+  private stand = new Pose();
   private prev = new Pose();
   private curr = new Pose();
   private shown = new Pose();
@@ -99,7 +130,7 @@ export class Game {
   /** The real place ridden last time, offered again at the start. */
   private lastPlace?: Awaited<ReturnType<typeof loadSavedPlace>>;
   private menu: Menu;
-  private editor: Editor;
+  private editor: Editor; private builder: HillBuilder;
   private tuning?: ReturnType<typeof buildTuning>;
   private acc = 0;
   private last = 0;
@@ -119,22 +150,32 @@ export class Game {
     this.graphics.ground = (x, z) => this.terrain.heightAt(x, z); this.graphics.thunder = (away) => this.audio.thunder(away);
     this.menu = new Menu({
       bike: (i) => this.setBike(i),
-      go: () => { void this.audio.start(this.bike.spec); this.showMenu(false); },
+      go: () => { void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); this.showMenu(false); },
       demo: () => { if (this.place || this.endless || this.mountain) void this.useDemo(); },
-      mountain: () => { if (!this.mountain) void this.climb(); },
+      mountain: () => { if (!this.mountain || this.mountain.hill) void this.climb(); },
+      hill: () => void this.climb(newSeed()), own: (d) => { void this.rideOwn(d); },
       endless: () => { if (!this.endless) this.useEndless(); },
       place: (p) => void this.rideAt(p),
       again: () => { if (this.lastPlace) void this.rideAt(this.lastPlace.req, this.lastPlace.edits); },
       start: (k) => void this.startDemo(k),
       mode: (m) => this.setMode(m),
-      look: () => this.relook(),
+      look: () => this.relook(), sight: () => this.resight(),
+      garage: () => this.toggleGarage(true),
+      join: (l, name) => this.join(l, name), leave: () => this.part(), visit: (id) => this.visit(id),
+      traffic: () => this.traffic?.fill(TRAFFIC.level, this.bike.pos.x, this.bike.pos.z),
     });
+    loadGarage();
+    this.garage = new Garage({ bike: () => this.bikeIndex, pick: (i) => this.setBike(i), changed: () => this.outfit(), closed: () => { this.rig.snap(); this.last = performance.now(); } });
+    canvas.addEventListener('wheel', (e) => { if (this.garage.open) { e.preventDefault(); this.garage.zoom(e.deltaY); } }, { passive: false });
     this.editor = new Editor(this.terrain, this.camera, canvas, this.input, {
       rideHere: (x, z, yaw) => { this.bike.place(x, z, yaw); this.toggleEditor(); },
       reset: () => void this.startOver(),
-      save: () => (this.place ? savePlace({ req: this.place.req, edits: this.place.changes() }) : saveTerrain(this.terrain, this.mountain ? MOUNTAIN : 'current')),
-      edited: () => { this.scenery?.settle(); this.forest?.settle(); this.grass?.reset(); this.roads?.build(); this.map.use(); this.bigMap.use(); this.place?.settle(this.camera.position.x, this.camera.position.z); this.effects.clearTracks(); },
+      save: () => (this.place ? savePlace({ req: this.place.req, edits: this.place.changes() }) : this.mountain?.hill ? Promise.resolve() : saveTerrain(this.terrain, this.mountain ? MOUNTAIN : 'current')),
+      edited: () => { this.edited = true; this.scenery?.settle(); this.forest?.settle(); this.grass?.reset(); this.roads?.build(); this.map.use(); this.bigMap.use(); this.place?.settle(this.camera.position.x, this.camera.position.z); this.effects.clearTracks(); },
       toast: (s) => this.hud.toast(s),
+    });
+    this.builder = new HillBuilder(this.camera, canvas, this.input, {
+      ride: (d, from) => void this.rideOwn(d, from), close: () => this.closeBuilder(true), saved: () => this.menu.hills(), toast: (s) => this.hud.toast(s), metric: () => this.hud.metric,
     });
     let at = [0, 0], finger = -1;
     const drag = (e: PointerEvent) => {
@@ -142,10 +183,11 @@ export class Game {
       const dx = PHONE ? e.clientX - at[0] : e.movementX, dy = PHONE ? e.clientY - at[1] : e.movementY; // phones don't all report movement
       if (PHONE && e.pointerId !== finger) return;
       at = [e.clientX, e.clientY];
+      if (this.garage.open) return this.garage.drag(dx, dy);
       this.rig.yaw -= dx * 0.005;
       this.rig.pitch = Math.max(-0.4, Math.min(1.3, this.rig.pitch + dy * 0.004));
     };
-    canvas.addEventListener('pointerdown', (e) => { if (this.editor.active || (PHONE && this.rig.dragging)) return; this.rig.dragging = true; at = [e.clientX, e.clientY]; finger = e.pointerId; });
+    canvas.addEventListener('pointerdown', (e) => { if (this.editor.active || this.builder.open || (PHONE && this.rig.dragging)) return; this.rig.dragging = true; at = [e.clientX, e.clientY]; finger = e.pointerId; });
     for (const n of ['pointerup', 'pointercancel'] as const) addEventListener(n, (e) => { if (!PHONE || e.pointerId === finger) this.rig.dragging = false; });
     addEventListener('pointermove', drag);
     addEventListener('resize', () => this.resize());
@@ -153,18 +195,18 @@ export class Game {
   }
 
   async init() {
-    this.scene.add(this.effects.group);
+    this.scene.add(this.effects.group, this.riders.group);
     this.editor.addTo(this.scene);
     this.lastPlace = await loadSavedPlace();
-    this.graphics.apply();
+    this.graphics.apply(); this.camera.far = Math.max(5600, SIGHT.view * 1.02);
     await this.useDemo(); // something to look at behind the question
     this.setBike(0);
     this.menu.markMode(this.mode);
     const press = (id: string, a: Action) => { const el = document.getElementById(id)!; el.onclick = () => { el.blur(); this.action(a); }; }; // blur, so Space stays a brake
-    press('hud-road', 'remount'); press('hud-swap', 'mode'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
+    press('hud-road', 'remount'); press('hud-swap', 'mode'); press('hud-race', 'race'); press('hud-hill', 'newHill'); press('hud-garage', 'garage'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
     if (PHONE) touchControls(this.input, (a) => this.action(a));
     this.resize();
-    this.showMenu(true); this.menu.ask(this.lastPlace?.req);
+    this.showMenu(true); this.menu.ask(this.lastPlace?.req); this.invited();
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
@@ -172,13 +214,25 @@ export class Game {
   /** Put scenery on whatever ground `terrain` now holds. */
   private dress(plants: Plant[], view: number, flat = false, clear?: number) {
     this.ground?.dispose(); this.scenery?.dispose(); this.roads?.dispose(); this.ground = this.roads = undefined;
-    this.water?.dispose(); this.forest?.dispose(); this.grass?.dispose(); this.water = this.forest = this.grass = this.around = undefined;
-    this.plants = plants;
+    this.race?.view.dispose(); this.race = undefined; this.raceHud.show(false);
+    this.water?.dispose(); this.puddles?.dispose(); this.puddles = undefined; this.forest?.dispose(); this.grass?.dispose(); this.water = this.forest = this.grass = this.around = undefined;
+    this.plants = plants; this.clear = clear ?? 0.26; this.full = view; view = this.reach();
     this.ground = new TerrainMesh(this.terrain, flat, view);
     this.scenery = new Scenery(this.scene, this.terrain, plants, view, clear);
     this.scene.add(this.ground.group);
     this.effects.clearTracks();
     this.editor.forget();
+  }
+
+  /** How far this world is drawn at full view distance, and where its haze starts. */
+  private full = 420; private clear = 0.26;
+  private reach() { return this.full >= FULL_VIEW ? SIGHT.view : Math.min(this.full, SIGHT.view); }
+  /** After the view distance changes. */
+  private resight() {
+    const v = this.reach(), fog = this.scene.fog as THREE.Fog; saveSight();
+    fog.near = v * this.clear; fog.far = v; HAZE.set(fog.near, v); this.camera.far = Math.max(5600, v * 1.02); this.camera.updateProjectionMatrix();
+    if (this.ground) this.ground.see = v; if (this.forest) this.forest.see = v; this.place?.see(v);
+    this.forest?.look(); this.place?.look(); if (this.mountain) this.grass = this.grass?.again(); this.grow();
   }
 
   /** Returns true if the player's own edits were restored. */
@@ -188,7 +242,7 @@ export class Game {
     t.reset(768, 0.5);
     const { line, start } = buildDemo(t), { plants, trunks } = scatter(t, line);
     this.demoLine = line;
-    const restored = await loadTerrain(t);
+    const restored = this.edited = !this.group.on && await loadTerrain(t);
     t.setObstacles(trunks);
     this.start = start;
     t.lane = laneFinder([{ line: line.flatMap((p) => [p.x, p.z]), half: 4, surface: 1 }]);
@@ -200,10 +254,10 @@ export class Game {
   private usePlace(p: Pages) {
     this.leave(); this.place = p; this.endless = this.mountain = undefined;
     this.terrain.reset(64, 1); // let go of the old ground first
-    this.dress([], FAR_VIEW, true, 0.1);
+    this.dress([], FULL_VIEW, true, 0.1);
     this.ground!.dispose(); this.ground = undefined; // the pages bring their own
     p.onSlide = () => this.editor.forget();
-    p.enter(this.scene, FAR_VIEW);
+    p.enter(this.scene, SIGHT.view);
     this.start = p.start;
     this.arrive();
   }
@@ -211,9 +265,10 @@ export class Game {
   private chart() {
     const p = this.place, m = this.mountain, t = this.terrain;
     const strip = (pts: { x: number; z: number }[], half: number, surface: number) => ({ line: Float32Array.from(pts.flatMap((q) => [q.x, q.z])), half, surface });
-    const roads = m ? [strip([...m.line], 2, 1), m.road] : [];
-    const w: MapWorld = p ? { grows: true, has: (x, z) => p.has(x, z), trees: (x, z) => p.treesAt(x, z), roads: () => p.roads(), walls: () => p.walls() }
-      : { grows: false, has: (x, z) => !!this.endless || t.inside(x, z) > 0, trees: (x, z) => m?.trees.density(x, z) ?? 0, roads: () => roads, walls: () => [] };
+    const roads = m ? [strip([...m.line], m.hill ? 5 : 2, 1), ...(this.race && !m.hill ? [strip(this.race.course.line, 3.4, 1)] : []), ...(m.road ? [m.road] : [])] : [];
+    const riders = () => [...this.group.nearby()].filter((q) => q.now).map((q) => ({ x: q.pose.pos.x, z: q.pose.pos.z, name: q.name, colour: cssOf(q.id) }));
+    const w: MapWorld = p ? { grows: true, has: (x, z) => p.has(x, z), trees: (x, z) => p.treesAt(x, z), roads: () => p.roads(), walls: () => p.walls(), riders }
+      : { grows: false, has: (x, z) => !!this.endless || t.inside(x, z) > 0, trees: (x, z) => m?.trees.density(x, z) ?? 0, roads: () => roads, walls: () => [], cars: () => this.traffic?.movers ?? [], riders };
     this.map.use(w); this.bigMap.use(w, p?.req);
   }
   private leave() { this.place?.dispose(); this.place = undefined; }
@@ -221,32 +276,79 @@ export class Game {
   private async useMountain() {
     this.leave(); this.endless = undefined;
     const m = this.mountain = buildMountain(this.terrain);
-    await loadTerrain(this.terrain, MOUNTAIN);
+    const course = planCourse(this.terrain); // before any edits, so it's the same for everyone
+    this.edited = !this.group.on && await loadTerrain(this.terrain, MOUNTAIN);
+    course.carve(this.terrain); m.trees.remove((x, z) => course.near(x, z, 5)); this.terrain.findObstacles = m.trees.finder(); m.plants = m.plants.filter((p) => !course.near(p.x, p.z, 3 + p.scale));
     this.start = m.start;
     const runs: number[][] = [[]]; // the dirt parts of the trail
     for (const p of m.line) if (p.paved) { if (runs[runs.length - 1].length) runs.push([]); } else runs[runs.length - 1].push(p.x, p.z);
-    this.terrain.lane = laneFinder(runs.map((line) => ({ line, half: 1.6, surface: 1 })));
-    this.dress(m.plants, FAR_VIEW, false, 0.08); // thin haze from close up, but you can see right across the valley
+    this.terrain.lane = laneFinder([...runs.map((line) => ({ line, half: 1.6, surface: 1 })), { line: course.line.flatMap((p) => [p.x, p.z]), half: 3.4, surface: 1 }]);
+    this.dress(m.plants, FULL_VIEW, false, 0.08); this.scenery!.keep = true; // thin haze from close up, but you can see right across the valley
     this.roads = new RoadMesh([m.road], this.terrain, true);
     this.water = new Water(m.streams, this.scene.fog as THREE.Fog, SUN);
-    this.forest = new Forest(m.trees, this.terrain, FAR_VIEW);
+    this.forest = new Forest(m.trees, this.terrain, SIGHT.view);
     this.grass = new Grass(this.terrain, m.cover);
     this.scene.add(this.roads.group, this.water.group, this.forest.group, this.grass.group);
+    this.race = { course, run: new RaceRun(course), view: new CourseView(course, (x, z) => this.terrain.heightAt(x, z)), board: loadOwn(course.id), near: false, until: 0 }; this.scene.add(this.race.view.group);
     this.ground!.update(new THREE.Vector3(m.start.x, 0, m.start.z), true);
     this.arrive();
   }
+  /** A random hill. The same seed is always the same hill. */
+  private useHill(seed: number | Design) {
+    this.leave(); this.endless = undefined; this.edited = false;
+    const m = this.mountain = buildHill(this.terrain, typeof seed === 'number' ? seed : planOf(seed)), { course, pools, pond } = m.hill, far = 2600;
+    this.start = m.start;
+    this.terrain.lane = laneFinder(m.line.slice(0, -1).map((p, i) => ({ line: [p.x, p.z, m.line[i + 1].x, m.line[i + 1].z], half: p.half, surface: 1 })));
+    this.dress(m.plants, far, false, 0.12);
+    this.terrain.mire.add('hill', pools); const fog = this.scene.fog as THREE.Fog; this.puddles = new Puddles(this.terrain.mire, fog);
+    this.water = new Water(m.streams, fog, SUN, pond); const holes = this.puddles.mesh(pools); if (holes) this.water.group.add(holes);
+    this.water.group.add(stoneMesh(m.hill.stones, (x, z) => this.terrain.heightAt(x, z)));
+    this.forest = new Forest(m.trees, this.terrain, this.reach());
+    this.grass = new Grass(this.terrain, m.cover);
+    this.race = { course, run: new RaceRun(course), view: new CourseView(course, (x, z) => this.terrain.heightAt(x, z)), board: loadOwn(course.id), near: false, until: 0 };
+    this.scene.add(this.water.group, this.forest.group, this.grass.group, this.race.view.group);
+    this.ground!.update(new THREE.Vector3(m.start.x, 0, m.start.z), true);
+    this.arrive();
+  }
+  /** Times are shared with the ride for the daily race. Random hills keep their own. */
+  private get sharing() { return this.group.connected && !this.mountain?.hill; }
   /** Go to the mountain from the menu. It takes a couple of seconds to build, so say so first. */
-  private async climb() {
+  private async climb(seed?: number | Design) {
     if (this.loading) return;
     this.loading = true; this.menu.busy(true);
-    this.hud.toast('Building the mountain', 60000);
+    this.hud.toast(seed === undefined ? 'Building the mountain' : typeof seed === 'number' ? 'Building a new hill' : `Building ${seed.name}`, 60000);
     await new Promise((r) => setTimeout(r, 60));
-    try { await this.useMountain(); } finally { this.loading = false; this.menu.busy(false); this.last = performance.now(); this.hud.toast('Mountain trail'); }
+    try { if (seed === undefined) await this.useMountain(); else this.useHill(seed); } finally { this.loading = false; this.menu.busy(false); this.last = performance.now(); const h = this.mountain?.hill?.plan; this.hud.toast(h ? `${h.name}: ${this.hud.metric ? `${h.rise.toFixed(0)} m` : `${(h.rise * 3.281).toFixed(0)} ft`} to climb` : 'Mountain trail', 4000); }
   }
+  /** Ride a hill someone built, from the foot or from partway up. */
+  private async rideOwn(d: Design, from?: number) {
+    if (this.loading) return;
+    void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex]));
+    if (this.builder.open) this.closeBuilder(false);
+    this.showMenu(false); await this.climb(d); const p = this.mountain?.hill?.plan;
+    if (from && p) { const u = from + 3, x = p.middle(u) + p.best(u), dx = p.middle(u + 1) + p.best(u + 1) - x; this.bike.place(x, FOOT - u, Math.atan2(1, dx)); this.settle(); }
+  }
+  /** Shape a hill: the one being ridden, or whatever was being built last. */
+  private openBuilder(d?: Design) {
+    if (this.loading || this.builder.open) return;
+    if (this.editor.active) this.toggleEditor();
+    this.fromMenu = this.menu.open; this.showMenu(false); this.hud.el.hidden = true; this.input.release(); this.builder.show(d);
+  }
+  private fromMenu = false;
+  private closeBuilder(back: boolean) { this.builder.hide(); HAZE.set((this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far); this.last = performance.now(); this.input.release(); if (back) this.showMenu(this.fromMenu); }
+  /** The hill being ridden, as something to change. */
+  private thisHill() { const p = this.mountain?.hill?.plan; return p && (p.design ?? designOf(p.seed)); }
   /** Set the bike down on the nearest bit of road or track, facing roughly the way it was going. */
   private backToRoad(why = 'Back on the road') {
     const b = this.bike, at = b.crashed ? b.rider.pos : b.pos, f = _f.set(1, 0, 0).applyQuaternion(b.quat);
     const go = b.vel.length() > 3 && !b.crashed ? b.vel : f;
+    const gate = this.race?.run.last; // mid-race the clock keeps running, from the last gate
+    if (gate && this.mountain) { b.place(gate.x, gate.z, Math.atan2(-gate.tz, gate.tx)); this.settle(true); return this.hud.toast('Back to the last gate'); }
+    if (this.mountain?.hill && this.race) { // you can't start again halfway up a wall, so back to the last flat spot
+      const g = this.race.course.gates, below = [...g].reverse().find((q) => q.z >= at.z - 1), s = below && below !== g[g.length - 1] ? below : undefined;
+      if (s) b.place(s.x, s.z, Math.atan2(-s.tz, s.tx)); else b.place(this.start.x, this.start.z, this.start.yaw);
+      this.settle(); return this.hud.toast(why === 'Back on the road' ? (s && s !== g[0] ? 'Back to the last flat spot' : 'Back to the foot of the hill') : why);
+    }
     let x = 0, z = 0, tx = 1, tz = 0, best = Infinity, lane = 0;
     const near = (px: number, pz: number, dx: number, dz: number, side: number) => {
       const d = Math.hypot(px - at.x, pz - at.z);
@@ -259,7 +361,7 @@ export class Game {
         const dx = L[i * 2 + 2] - L[i * 2], dz = L[i * 2 + 3] - L[i * 2 + 1], l = Math.hypot(dx, dz) || 1;
         near(L[i * 2], L[i * 2 + 1], dx / l, dz / l, r.oneway ? 0 : r.half / 2);
       }
-    } else if (this.mountain) for (const p of this.mountain.line) near(p.x, p.z, p.tx, p.tz, p.paved ? p.half / 2 : 0);
+    } else if (this.mountain) { for (const p of this.mountain.line) near(p.x, p.z, p.tx, p.tz, p.paved ? p.half / 2 : 0); for (const p of this.race?.course.line ?? []) near(p.x, p.z, p.tx, p.tz, 0); }
     else for (const p of this.demoLine ?? []) near(p.x, p.z, p.tx, p.tz, 0);
     if (best === Infinity) return this.restart();
     if (tx * go.x + tz * go.z < 0 && (this.endless || this.place || this.mountain)) { tx = -tx; tz = -tz; } // the demo track is one-way
@@ -267,7 +369,7 @@ export class Game {
   }
 
   private useEndless() {
-    this.leave(); this.mountain = undefined;
+    this.leave(); this.mountain = undefined; this.edited = false;
     const { road, plants, trunks, start } = buildEndless(this.terrain);
     this.terrain.setObstacles(trunks);
     this.endless = { at: 0, trunks };
@@ -287,38 +389,142 @@ export class Game {
     this.terrain.setObstacles(e.trunks.map((o) => ({ ...o, x: o.x + x })));
   }
 
+  /** Put cars on the roads that have them. */
+  private drive() {
+    this.cars?.dispose(); this.cars = this.traffic = this.terrain.traffic = undefined;
+    if (this.group.on) return; // everyone would see different cars
+    const e = this.endless, m = this.mountain, few = PHONE ? 0.6 : 1, floor = (x: number, z: number) => this.terrain.heightAt(x, z);
+    if (e) this.traffic = new Traffic([new Straight(1, 4), new Straight(-1, 4)], 25, 16 * few, () => 0);
+    else if (m?.road) { const way = new ThereAndBack(m.road.line, m.road.half); this.traffic = new Traffic([way], 16.5, Math.min(38, way.length / 130) * few, floor); }
+    if (!this.traffic) return;
+    this.traffic.fill(TRAFFIC.level, this.start.x, this.start.z); this.terrain.traffic = this.traffic;
+    this.cars = new TrafficView(this.traffic, e ? () => 0 : floor); this.scene.add(this.cars.group);
+  }
+  /** The bike, and the rider too once they've parted. */
+  private inTheWay() {
+    const b = this.bike, t = this.targets, set = (i: number, p: THREE.Vector3, v: THREE.Vector3, r: number) => { const o = (t[i] ??= { x: 0, z: 0, vx: 0, vz: 0, r }); o.x = p.x; o.z = p.z; o.vx = v.x; o.vz = v.z; o.r = r; };
+    set(0, b.pos, b.vel, b.crashed ? 0.8 : 0.4);
+    if (b.crashed) set(1, b.rider.pos, b.rider.vel, 0.8); else t.length = 1;
+    return t;
+  }
+
   private arrive() {
-    this.grow();
+    this.grow(); this.drive();
     this.chart();
-    const kind = this.place ? 'place' : this.endless ? 'endless' : this.mountain ? 'mountain' : 'demo';
-    this.menu.markWorld(kind, this.place?.req.name);
+    const kind = this.place ? 'place' : this.endless ? 'endless' : this.mountain?.hill ? 'hill' : this.mountain ? 'mountain' : 'demo';
+    this.menu.markWorld(kind, this.place?.req.name); document.getElementById('hud-race')!.hidden = !this.mountain; { const b = document.getElementById('hud-hill')!, p = this.mountain?.hill?.plan; b.hidden = !p; b.querySelector('span')!.textContent = p?.design ? 'Edit hill' : 'New hill'; }
     document.getElementById('credit')!.hidden = !this.place;
     if (this.bike) { this.restart(); this.hud.setWhere(''); }
+    this.group.here(this.where); this.company();
+  }
+
+  // -------------------------------------------------------- riding together
+  private get where(): Where { return this.place ? { kind: 'place', req: this.place.req } : this.mountain?.hill ? this.mountain.hill.plan.design ? { kind: 'hill', code: encode(this.mountain.hill.plan.design) } : { kind: 'hill', seed: this.mountain.hill.plan.seed } : { kind: this.endless ? 'endless' : this.mountain ? 'mountain' : 'demo' }; }
+  /** The page was opened from a ride link. The host's key is kept out of the address bar, where it might get copied to a friend. */
+  private invited() {
+    const l = readLink(location.href);
+    if (!l) return;
+    if (l.key) { sessionStorage.setItem('host', l.key); history.replaceState(null, '', `#ride=${l.code}`); }
+    this.menu.invite(location.href);
+  }
+  private join(text: string, name: string) {
+    const l = readLink(text);
+    if (!l) return this.hud.toast('That is not a ride link. It ends in #ride= and a code', 4000);
+    if (l.address === location.origin) l.key ??= sessionStorage.getItem('host') ?? undefined;
+    void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); // sound has to begin with a click
+    this.group.join(l, name || 'Rider');
+  }
+  private part() { this.group.leave(); this.drive(); this.hud.toast('You left the ride'); }
+  private company() {
+    this.menu.company({ on: this.group.on, connected: this.group.connected, host: this.group.host, links: this.group.links,
+      people: [...this.group.peers.values()].map((p) => ({ id: p.id, name: p.name, host: p.host, here: sameWhere(p.where, this.where), colour: cssOf(p.id) })) });
+  }
+  /** We're in. Go where the host is, or as the host, say where we are. */
+  private async joined(host: boolean, lead?: Where) {
+    if (this.editor.active) this.toggleEditor(); if (this.builder.open) this.closeBuilder(true);
+    if (!host && lead) { if (await this.goTo(lead)) this.showMenu(false); return; }
+    if (!host) this.hud.toast("You're in. The host hasn't picked a place yet", 4000);
+    if (this.edited) await this.goTo(this.where, true);
+    this.drive(); this.group.here(this.where); this.company();
+  }
+  /** Follow the ride to another place, as soon as whatever is loading has finished. */
+  private async goTo(w: Where, fresh = false) {
+    while (this.loading) await new Promise((r) => setTimeout(r, 200));
+    if (!this.group.on) return false;
+    if (sameWhere(w, this.where) && !this.edited && !fresh) { this.drive(); this.restart(); this.group.here(this.where); this.company(); return true; }
+    if (w.kind === 'place') return this.travel(w.req!);
+    if (w.kind === 'hill') await this.climb(w.code ? decode(w.code) : w.seed); else if (w.kind === 'mountain') await this.climb(); else if (w.kind === 'endless') this.useEndless(); else await this.useDemo();
+    return true;
+  }
+  /** Drop in just behind another rider. */
+  private visit(id: number) {
+    const p = this.group.peers.get(id);
+    if (!p?.now || !sameWhere(p.where, this.where)) return this.hud.toast('They are somewhere else');
+    const f = _f.set(1, 0, 0).applyQuaternion(p.pose.quat), l = Math.hypot(f.x, f.z) || 1;
+    this.bike.place(p.pose.pos.x - (f.x / l) * 5, p.pose.pos.z - (f.z / l) * 5, Math.atan2(-f.z, f.x)); this.settle(); this.showMenu(false); this.hud.toast(`With ${p.name}`);
   }
 
   /** Load a real place from the menu. Picked on the start screen, the ride begins as soon as it's ready. */
   private async rideAt(req: PlaceRequest, edits: Edit[] = []) {
     const asked = this.menu.asking;
-    if (asked) void this.audio.start(this.bike.spec); // sound has to begin with a click
+    if (asked) void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); // sound has to begin with a click
     if (await this.travel(req, edits) && asked) this.showMenu(false);
   }
   /** Skip the question: straight onto a demo. */
   private async startDemo(k: Demo) {
-    void this.audio.start(this.bike.spec);
+    if (k === 'build') return this.openBuilder(this.thisHill());
+    void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex]));
     this.showMenu(false);
+    if (k === 'race') { if (this.mountain?.hill) await this.climb(); return this.goRace(); }
+    if (k === 'vermont') return void (await this.travel(VERMONT) || this.showMenu(true));
+    if (k === 'hill') return this.climb(newSeed());
     if (k === 'mountain') await this.climb(); else if (k === 'endless') this.useEndless();
+  }
+
+  // ---------------------------------------------------------------- the race
+  /** To the start line, over on the mountain if need be. */
+  private async goRace() {
+    if (!this.mountain) await this.climb();
+    const r = this.race; if (!r) return;
+    const s = r.course.start, n = this.group.connected ? this.group.id : 1, out = ((n % 3) - 1) * 1.3;
+    r.run.reset(); this.bike.place(s.x + Math.sin(s.yaw) * out, s.z + Math.cos(s.yaw) * out, s.yaw); this.settle();
+    if (this.sharing) this.group.tell({ t: 'board', course: r.course.id }); this.hud.toast('Ride through the arch to start the clock', 3500);
+  }
+  private get myName() { return localStorage.getItem('name') || (this.group.on ? 'Rider' : 'You'); }
+  private post(b: Board) { const r = this.race; if (r) { r.board = b; this.raceHud.board(b, r.course.name, this.myName, this.sharing); } }
+  private raceTick() {
+    const r = this.race!, { run } = r, what = run.step(this.bike.pos.x, this.bike.pos.z, TICK);
+    if (!what) return;
+    const now = performance.now() / 1000;
+    if (what === 'start') { if (r.board.day !== today() && !this.sharing) this.post(loadOwn(r.course.id)); this.raceHud.split(undefined, now); return; }
+    const lead = r.board.top[0];
+    if (what === 'split') { const i = run.splits.length - 1, best = lead?.splits[i]; this.raceHud.split(best === undefined ? undefined : run.splits[i] - best, now); return; }
+    r.until = now + 40; this.raceHud.split(lead && run.time - lead.time, now + 8);
+    if (this.tuned || this.timeScale !== 1) return this.hud.toast(`${clock(run.time)}. Tuned bikes don't go on the board`, 5000);
+    const result = { name: this.myName, time: run.time, bike: this.bikeIndex, mode: this.mode, splits: run.splits }, place = r.board.top.filter((q) => q.name !== result.name && q.time < run.time).length + 1;
+    if (this.sharing) this.group.tell({ t: 'race', course: r.course.id, ...result });
+    else { const own = loadOwn(r.course.id); own.top = enter(own.top, result); saveOwn(own); this.post(own); }
+    this.hud.toast(place === 1 ? `${clock(run.time)}. Best of the day!` : `${clock(run.time)}, number ${place} today`, 6000);
+  }
+  private raceShow() {
+    const r = this.race, now = performance.now() / 1000;
+    if (!r) return;
+    const p = this.bike.pos, near = r.run.state === 'running' || now < r.until || r.course.near(p.x, p.z, 30);
+    if (near && !r.near) this.sharing ? this.group.tell({ t: 'board', course: r.course.id }) : this.post(loadOwn(r.course.id));
+    r.near = near; this.raceHud.show(near); if (near) { this.raceHud.tick(r.run.state === 'ready' ? undefined : r.run.time); this.raceHud.update(now); }
   }
 
   /** Fetch a real place, then go there. Leaves the current world alone if anything fails. */
   private async travel(req: PlaceRequest, edits: Edit[] = []) {
     if (this.loading) return false;
+    if (this.group.on) edits = [];
     this.loading = true; this.menu.busy(true);
     const say = (m: string) => { this.menu.say(m); if (!this.menu.open) this.hud.toast(m, 160000); }, p = new Pages(this.terrain, req, edits);
     p.onStep = say;
     this.place?.rest(true);
     try {
       await p.load();
-      this.usePlace(p);
+      this.edited = edits.length > 0; this.usePlace(p);
       this.menu.say(`${req.name} is ready. Press Ride.`);
       this.hud.toast(req.name);
       void savePlace({ req, edits }).catch(() => this.hud.toast('Could not keep this place for next time'));
@@ -343,7 +549,8 @@ export class Game {
 
   /** Throw away terrain edits. */
   private async startOver() {
-    if (this.mountain) {
+    if (this.mountain?.hill) this.useHill(this.mountain.hill.plan.design ?? this.mountain.hill.plan.seed);
+    else if (this.mountain) {
       await clearSaved(MOUNTAIN).catch(() => {});
       await this.useMountain();
     } else if (!this.place) {
@@ -390,22 +597,26 @@ export class Game {
     const old = this.bike;
     this.bikeIndex = i;
     const spec = BIKES[i];
-    this.bike = new { v1: Motorcycle, v2: EasyBike, v3: BlendBike }[this.mode](spec, this.terrain);
+    this.bike = new { v1: Motorcycle, v3: BlendBike }[this.mode](spec, this.terrain);
     if (old) this.bike.place(old.pos.x, old.pos.z, Math.atan2(-old.heading.z, old.heading.x)); else this.restart();
     this.applyAutoShift();
-    for (const m of [this.bikeModel, this.riderModel]) if (m) {
-      this.scene.remove(m.root);
-      m.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
-    }
-    this.bikeModel = new BikeModel(spec);
-    this.riderModel = new RiderModel(spec);
-    this.scene.add(this.bikeModel.root, this.riderModel.root);
-    this.audio.setBike(spec);
+    this.outfit();
     this.settle();
     this.tuning?.destroy(); this.tuning = undefined;
     this.menu.mark(i);
   }
-  /** Swap between V1, V2 and V3, carrying on from the same spot. */
+  /** Build the bike and rider as the garage has them, and let everyone else know. */
+  private outfit() {
+    const i = this.bikeIndex, spec = BIKES[i], set = GARAGE.bikes[i], m = dressed(spec, set, GARAGE.rider, PHONE ? 0.5 : 1);
+    this.bikeModel?.dispose(); this.riderModel?.dispose(); this.bikeModel = m.bike; this.riderModel = m.rider; this.scene.add(m.bike.root, m.rider.root);
+    this.audio.setBike(painted(spec, set)); this.group.dress({ bike: set, rider: GARAGE.rider });
+  }
+  private toggleGarage(on = !this.garage.open) {
+    if (on && (this.loading || this.editor.active)) return;
+    if (on && this.bike.crashed) { const p = this.bike.pos; this.bike.place(p.x, p.z, Math.atan2(-this.bike.heading.z, this.bike.heading.x)); this.settle(true); }
+    this.garage.show(on);
+  }
+  /** Swap between the two ways of riding, carrying on from the same spot. */
   private setMode(m: Mode) {
     if (m === this.mode) return;
     this.mode = m;
@@ -414,18 +625,23 @@ export class Game {
     this.menu.markMode(m);
   }
   private applyAutoShift() {
-    const auto = this.mode === 'v2' ? this.easyShift : this.autoShift;
+    const auto = this.autoShift;
     this.bike.assists.autoShift = auto;
     this.hud.setStatus(this.bike.spec.name, auto, this.mode);
   }
 
-  private restart() { const s = this.start; this.bike.place(s.x, s.z, s.yaw); this.keepUp(); this.settle(); }
+  private restart() {
+    // Riding together, line up side by side instead of on top of each other.
+    const s = this.start, n = this.group.connected ? this.group.id : 0, out = n ? ((n % 3) - 1) * 0.9 : 0, back = n ? (Math.floor(n / 3) % 5) * 2.6 : 0, c = Math.cos(s.yaw), q = Math.sin(s.yaw);
+    this.bike.place(s.x - c * back + q * out, s.z + q * back + c * out, s.yaw); this.keepUp(); this.settle(); }
   /** After a teleport: no interpolation from the old spot. */
-  private settle() {
+  private settle(racing = false) {
+    // Nobody should be about to run you over as you're set down. Picked up on the spot, cars that stopped for you stay put.
+    const p = this.bike.pos, was = this.targets[0], hop = Math.hypot(p.x - was.x, p.z - was.z); if (hop > 25 && !racing && this.race?.run.state === 'running') this.race.run.reset(); this.race?.run.moved(p.x, p.z); this.traffic?.clear(p.x, p.z, hop < 10 ? 5 : 60); was.x = p.x; was.z = p.z;
     this.curr.capture(this.bike); this.prev.copy(this.curr);
-    this.rig.snap(); this.jump.time = 0; this.input.release(); this.easyInput.update(1, this.input);
+    this.rig.snap(); this.jump.time = 0; this.input.release();
   }
-  private showMenu(on: boolean) { this.menu.show(on); this.hud.el.hidden = on || this.editor.active; if (on) this.input.release(); }
+  private showMenu(on: boolean) { this.menu.show(on); this.hud.el.hidden = on || this.editor.active || this.builder.open; if (on) this.input.release(); }
   private showView() { document.getElementById('hud-view')!.textContent = `Camera: ${this.rig.now.name}`; }
   private toggleEditor() {
     if (this.editor.active) {
@@ -439,12 +655,17 @@ export class Game {
 
   private action(a: Action) {
     if (this.loading) return;
-    if (this.menu.open) { if (a === 'menu') { void this.audio.start(this.bike.spec); this.showMenu(false); } return; }
+    if (this.garage.open) { if (a === 'menu' || a === 'garage') this.toggleGarage(false); return; }
+    if (this.builder.open) { if (a === 'menu' || a === 'editor') this.closeBuilder(true); return; }
+    if (this.menu.open) { if (a === 'menu') { void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); this.showMenu(false); } return; }
     if (this.bigMap.open) { if (a === 'map' || a === 'menu') this.bigMap.close(); return; }
     if (a === 'menu') return this.showMenu(true);
+    if (a === 'editor' && this.mountain?.hill) return this.openBuilder(this.thisHill());
+    if (a === 'editor' && this.group.on) return this.hud.toast('No terrain editing while riding together');
     if (a === 'editor') return this.endless ? this.hud.toast('No terrain editing on the endless road') : this.toggleEditor();
     if (a === 'mute') return this.hud.toast(this.audio.toggleMute() ? 'Sound off' : 'Sound on');
     if (this.editor.active) return;
+    if (a === 'garage') return this.toggleGarage(true);
     const b = this.bike;
     switch (a) {
       case 'shiftUp': b.drive.shift(1, b.wheels[1].omega); break;
@@ -452,28 +673,30 @@ export class Game {
       case 'remount': this.backToRoad(); break;
       case 'pickUp': b.remount(); this.settle(); break;
       case 'mode': this.setMode(nextMode(this.mode)); this.hud.toast(MODES[this.mode]); break;
-      case 'look': GFX.on = !GFX.on; this.relook(); this.hud.toast(LOOKS[GFX.on ? 'v2' : 'v1']); break;
+      case 'look': setLook(({ v1: 'v2', v2: 'v3', v3: 'v1' } as const)[lookNow()]); this.relook(); this.hud.toast(LOOKS[lookNow()]); break;
       case 'map': this.input.release(); this.bigMap.show(b); break;
+      case 'race': if (this.mountain) void this.goRace(); else this.hud.toast('The daily race is on the mountain. Pick it in the menu'); break;
+      case 'newHill': if (this.mountain?.hill?.plan.design) this.openBuilder(this.mountain.hill.plan.design); else if (this.mountain?.hill) void this.climb(newSeed()); break;
       case 'restart': this.restart(); break;
       case 'camera': this.rig.next(); this.showView(); break;
       case 'bike': this.setBike((this.bikeIndex + 1) % BIKES.length); this.hud.toast(this.bike.spec.name); break;
-      case 'auto': if (this.mode === 'v2') this.easyShift = !this.easyShift; else this.autoShift = !this.autoShift; this.applyAutoShift(); this.hud.toast(this.bike.assists.autoShift ? 'Auto shift' : 'Manual shift'); break;
+      case 'auto': this.autoShift = !this.autoShift; this.applyAutoShift(); this.hud.toast(this.bike.assists.autoShift ? 'Auto shift' : 'Manual shift'); break;
       case 'neutral': b.drive.toggleNeutral(b.wheels[1].omega); break;
       case 'starter': b.drive.start(); break;
       case 'units': this.hud.metric = !this.hud.metric; break;
       case 'telemetry': this.hud.toggleTelemetry(); break;
-      case 'tune': if (this.tuning) { this.tuning.destroy(); this.tuning = undefined; } else this.tuning = buildTuning(b, this); break;
+      case 'tune': if (this.tuning) { this.tuning.destroy(); this.tuning = undefined; } else { this.tuning = buildTuning(b, this); this.tuned = true; } break;
     }
   }
 
   // ------------------------------------------------------------------- loop
   private frame(now: number) {
-    const dt = Math.min((now - this.last) / 1000, 0.1);
+    const dt = Math.max(0, Math.min((now - this.last) / 1000, 0.1)); // after a load, `last` can be later than this frame's own time
     this.last = now;
     if (dt > 0) this.fps += (1 / dt - this.fps) * 0.05;
-    const riding = !this.menu.open && !this.editor.active && !this.loading && !this.bigMap.open;
+    const riding = !this.menu.open && !this.editor.active && !this.builder.open && !this.loading && !this.bigMap.open && !this.garage.open;
     if (riding) {
-      this.input.update(dt); this.easyInput.update(dt, this.input);
+      this.input.update(dt);
       this.acc += dt * this.timeScale;
       while (this.acc >= TICK && !this.loading) { this.acc -= TICK; this.tick(); }
     }
@@ -484,7 +707,11 @@ export class Game {
     const b = this.bike;
     this.prev.copy(this.curr);
     if (b.assists.autoShift) this.autoBox();
+    const whole = !b.crashed;
+    this.traffic?.step(TICK, this.inTheWay());
     b.step(TICK, this.rider);
+    if (whole && /a (car|truck)$/.test(b.crashed)) this.audio.crunch(Math.min(1, 0.35 + b.speed / 25));
+    if (this.race) this.raceTick();
     this.curr.capture(b);
 
     if (b.airborne && !b.crashed) {
@@ -504,7 +731,7 @@ export class Game {
       if (log.thump > 1500) { this.audio.thud(log.thump); this.rig.bump(log.thump / 16000); }
       log.thump = 0;
     }
-    if (this.place) { if (!this.place.has(b.pos.x, b.pos.z)) void this.holdOn(); else if (Math.hypot(b.pos.x, b.pos.z) > TOO_FAR) void this.rideOn(); return; }
+    if (this.place) { if (!this.place.has(b.pos.x, b.pos.z)) void this.holdOn(); else if (Math.hypot(b.pos.x, b.pos.z) > TOO_FAR * (this.group.on ? 4 : 1)) void this.rideOn(); return; }
     if (this.mountain && b.pos.y < LAKE - 0.9) this.backToRoad('Out of the lake, back to the road');
     const lim = this.terrain.size / 2 - 3;
     if (this.endless) {
@@ -525,22 +752,26 @@ export class Game {
   }
 
   private render(dt: number, riding: boolean) {
-    const b = this.bike, p = this.shown.lerp(this.prev, this.curr, riding ? this.acc / TICK : 1);
-    this.bikeModel.update(p, this.rider.frontBrake + this.rider.rearBrake > 0.05);
-    this.riderModel.headVisible = !(this.rig.now.first && !this.editor.active);
-    this.riderModel.update(p, this.bikeModel, { attached: b.rider.attached, feet: b.brain.out.feet, push: b.brain.out.push, steer: b.steer, dt: riding ? dt * this.timeScale : 0 });
+    if (this.builder.open) { this.builder.update(dt, GFX.on ? WEATHER.pools : 0); this.audio.update(this.bike, true); this.graphics.render(this.camera, dt, this.builder.scene); this.builder.tidy(); return; }
+    const b = this.bike, p = this.shown.lerp(this.prev, this.curr, riding ? this.acc / TICK : 1), shop = this.garage.open;
+    if (shop) { const s = b.spec, yaw = Math.atan2(-b.heading.z, b.heading.x), q = this.stand.copy(p); q.quat.setFromAxisAngle(_f.set(0, 1, 0), yaw); q.pos.y = this.terrain.heightAt(q.pos.x, q.pos.z) + s.com[1]; q.steer = -0.28; q.frontX = s.front.sag; q.rearX = s.rear.sag; q.rider.set(s.rider.pos[0] - s.com[0], s.rider.pos[1] - s.com[1], 0).applyQuaternion(q.quat).add(q.pos); }
+    this.bikeModel.update(shop ? this.stand : p, this.rider.frontBrake + this.rider.rearBrake > 0.05);
+    this.riderModel.headVisible = shop || !(this.rig.now.first && !this.editor.active); this.riderModel.root.visible = !shop || this.garage.tab === 'rider';
+    this.riderModel.update(shop ? this.stand : p, this.bikeModel, { attached: b.rider.attached, feet: shop ? 0 : b.brain.out.feet, push: shop ? 0 : b.brain.out.push, steer: shop ? 0 : b.steer, dt: riding ? dt * this.timeScale : 0 });
     if (riding) this.effects.update(b, dt * this.timeScale, this.renderer.domElement.height);
-    if (this.editor.active) this.editor.update(dt); else this.rig.update(b, p, dt);
+    if (this.editor.active) this.editor.update(dt); else if (shop) this.garage.aim(this.camera, this.stand.pos, Math.atan2(-b.heading.z, b.heading.x), (x, z) => this.terrain.heightAt(x, z), dt); else this.rig.update(b, p, dt);
     this.scenery?.follow(this.editor.active ? b.pos : p.pos, this.camera.position, dt);
     const slid = this.endless?.at ?? 0, eye = _e.copy(this.camera.position); eye.x -= slid; // the endless road moves its plants along
+    this.place?.mow(this.garage.mown); if (this.grass) this.grass.group.visible = !this.garage.mown;
     if (this.forest) { this.forest.group.position.x = slid; this.forest.update(eye); } if (this.grass) { this.grass.group.position.x = slid; this.grass.update(eye, dt); }
-    this.ground?.update(this.camera.position); this.place?.update(b.pos.x, b.pos.z, this.camera.position, dt);
+    this.ground?.update(this.camera.position); this.place?.update(b.pos.x, b.pos.z, this.camera.position, dt, b.wheels);
+    this.terrain.mire.wet = GFX.on ? WEATHER.wet : 0; this.terrain.mire.fill = GFX.on ? WEATHER.pools : 0;
     if (this.endless && (this.whereTimer -= dt) < 0) {
       this.whereTimer = 0.4;
       const d = Math.abs(b.pos.x) / 1000;
       this.hud.setWhere(`${ROAD_NAME}, ${this.hud.metric ? `${d.toFixed(1)} km` : `${(d * 0.6214).toFixed(1)} mi`}`);
     }
-    this.water?.update(dt);
+    this.water?.update(dt); this.puddles?.update(dt, b.wheels); this.raceShow();
     if (this.mountain && (this.whereTimer -= dt) < 0) {
       this.whereTimer = 0.4;
       const e = b.pos.y - LAKE;
@@ -548,14 +779,22 @@ export class Game {
     }
     if (this.place && (this.whereTimer -= dt) < 0) {
       this.whereTimer = 0.4;
-      const e = this.place.base + b.pos.y, road = this.place.roadAt(b.pos.x, b.pos.z)?.name ?? 'Off road';
+      const e = this.place.base + b.pos.y, on = this.place.roadAt(b.pos.x, b.pos.z), road = on ? `${on.name}${on.legal ? ` (${on.legal})` : ''}` : 'Off road';
       this.hud.setWhere(`${road}, ${this.hud.metric ? `${e.toFixed(0)} m` : `${(e * 3.281).toFixed(0)} ft`}`);
     }
     if (this.mountain && (this.hearTimer -= dt) < 0) {
       this.hearTimer = 0.1;
       const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1;
-      this.around = listen(this.mountain.streams, SHORE, PEAK.rise, b.pos.x, b.pos.y, b.pos.z, -f.z / l, f.x / l);
+      this.around = listen(this.mountain.streams, this.mountain.hill ? 1e9 : SHORE, this.mountain.hill ? this.mountain.hill.plan.rise * 1.1 : PEAK.rise, b.pos.x, b.pos.y, b.pos.z, -f.z / l, f.x / l);
     }
+    this.cars?.update(this.camera.position, riding ? dt * this.timeScale : 0, riding ? TICK - this.acc : 0);
+    { const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1, c = this.camera.position; this.audio.cars(this.traffic?.cars, !riding, c.x, c.z, -f.z / l, f.x / l, b.vel.x, b.vel.z, GFX.on ? WEATHER.wet : 0); }
+    if (this.group.on) {
+      const at = performance.now() / 1000, braking = this.rider.frontBrake + this.rider.rearBrake > 0.05;
+      this.group.send(at, () => pack(at, b, this.bikeIndex, braking, !riding));
+      this.riders.update(this.group.nearby(), this.camera.position, at, dt);
+      const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1; this.audio.others(this.group.nearby(), !riding, this.camera.position.x, this.camera.position.z, -f.z / l, f.x / l);
+    } else this.riders.update([], this.camera.position, 0, dt);
     this.audio.update(b, !riding, this.around, GFX.on ? WEATHER.now.rain : 0, GFX.on ? WEATHER.now.wind : 0);
     if (!this.hud.el.hidden) { this.hud.update(b, this.rider, this.fps); this.map.update(b, dt); }
     this.bigMap.draw();

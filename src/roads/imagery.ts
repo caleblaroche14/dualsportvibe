@@ -53,9 +53,9 @@ export async function landImage(f: Frame, x0: number, z0: number, size: number, 
 }
 
 /** Photo of an m x m grid of squares, averaged down to one look per square. Undefined where no photo loads. */
-export async function photograph(f: Frame, x0: number, z0: number, m: number, cell: number): Promise<Look | undefined> {
+export async function photograph(f: Frame, x0: number, z0: number, m: number, cell: number, /** Only the colours matter, so smaller pictures will do. */ rough = false): Promise<Look | undefined> {
   const list = inUsa(f.lat(z0), f.lon(x0)) ? [USGS, SENTINEL] : [SENTINEL];
-  for (const src of list) { try { return await shoot(src, f, x0, z0, m, cell); } catch { /* try the next */ } }
+  for (const full of list) { const need = Math.ceil(Math.log2((EARTH * Math.cos((f.lat(z0) * Math.PI) / 180)) / (256 * (cell / 5)))), src = rough ? { ...full, zoom: Math.min(full.zoom, need) } : full; try { return await shoot(src, f, x0, z0, m, cell); } catch { /* try the next */ } }
 }
 async function shoot(src: Photos, f: Frame, x0: number, z0: number, m: number, cell: number): Promise<Look> {
   const k = 2 ** src.zoom, world = 256 * k, PX = (x: number) => mercX(f.lon(x)) * world, PY = (z: number) => mercY(f.lat(z)) * world;

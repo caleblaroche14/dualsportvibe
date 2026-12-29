@@ -1,6 +1,7 @@
 import { PHONE } from '../phone';
 import * as THREE from 'three';
 import { enhance } from '../graphics/materials';
+import { SIGHT } from '../graphics/settings';
 import type { Obstacle } from '../physics/world';
 import type { Mass } from '../roads/buildings';
 import { PAGE, type Road } from '../roads/build';
@@ -14,6 +15,8 @@ import { SUN } from './scenery';
 import type { Terrain } from './terrain';
 import { detailShader, TerrainMesh, type Patch } from './terrainMesh';
 import { Forest, SPECIES, TreeSet } from './trees';
+import { Puddles } from './puddles';
+import type { Wheel } from '../physics/motorcycle';
 import { waterMaterial } from './water';
 
 /** Pages each way in the window round the bike. A power of two. */
@@ -25,7 +28,7 @@ const BUDGET = 3;
 export interface Edit { x: number; z: number; heights: Float32Array; surfaces: Uint8Array }
 export interface Start { x: number; z: number; yaw: number }
 
-interface Page { px: number; pz: number; roads: Road[]; index: RoadIndex; skin: Skin; trees: TreeSet; walls: Float32Array; wallsAt: Map<number, number[]>; mesh: RoadMesh; group: THREE.Group }
+interface Page { px: number; pz: number; roads: Road[]; index: RoadIndex; skin: Skin; trees: TreeSet; walls: Float32Array; wallsAt: Map<number, number[]>; rails: Float32Array; railsAt: Map<number, number[]>; fine: THREE.Mesh[]; mesh: RoadMesh; group: THREE.Group }
 const keyOf = (px: number, pz: number) => `${px},${pz}`, pageOf = (v: number) => Math.floor(v / PAGE);
 
 /**
@@ -47,6 +50,7 @@ export class Pages {
   private quiet = false;
   private jobs: Generator<void>[] = [];
   private ground!: TerrainMesh; private forest!: Forest; private grass!: Grass;
+  private puddles!: Puddles;
   private water!: THREE.ShaderMaterial; private paved!: THREE.MeshStandardMaterial; private built = buildingMaterial();
   private back?: THREE.Mesh; private backAt = new THREE.Vector2(1e9, 1e9); private backAsked = new THREE.Vector2(1e9, 1e9);
   private held = { value: Array.from({ length: SPAN * SPAN }, () => new THREE.Vector2(1e9, 1e9)) };
@@ -104,7 +108,7 @@ export class Pages {
     const skin = (x: number, z: number) => this.pages.get(keyOf(pageOf(x), pageOf(z)))?.skin, v = [0, 0, 0, 0];
     t.tone = toneOf(skin);
     const lanes = new WeakMap<Page, LaneAt>();
-    t.lane = (x, z, out) => { const p = this.pages.get(keyOf(pageOf(x), pageOf(z))); if (!p) return false; let f = lanes.get(p); if (!f) lanes.set(p, (f = laneFinder(p.roads))); return f(x, z, out); };
+    t.lane = (x, z, out) => { const p = this.pages.get(keyOf(pageOf(x), pageOf(z))); if (!p) return false; let f = lanes.get(p); if (!f) lanes.set(p, (f = laneFinder(p.roads.map((r) => ({ line: r.line, half: r.half, surface: r.surface, soil: r.style?.soil }))))); return f(x, z, out); };
     t.findObstacles = (x, z) => this.obstacles(x, z);
     this.ground = new TerrainMesh(t, false, see, true);
     this.forest = new Forest(undefined, t, see, 0.22, 420);
@@ -112,8 +116,9 @@ export class Pages {
       const p = skin(x, z);
       if (!p) { out.grass = out.tall = out.fern = out.flower = 0; return; }
       sampleSkin(p, p.grow, x, z, v); out.grass = v[0] / 255; out.tall = v[1] / 255; out.crop = v[2] / 255; out.flower = v[3] / 255;
-      sampleSkin(p, p.tint, x, z, v); out.fern = (v[3] / 255) * Math.min(1, out.grass * 1.3) * 0.8;
+      sampleSkin(p, p.tint, x, z, v); out.r = v[0]; out.g = v[1]; out.b = v[2]; out.fern = (v[3] / 255) * Math.min(1, out.grass * 1.3) * 0.8;
     });
+    this.puddles = new Puddles(t.mire, scene.fog as THREE.Fog);
     this.water = waterMaterial(scene.fog as THREE.Fog, SUN);
     this.paved = roadMaterial(this.req.lon < -50 && this.req.lat > 14);
     this.group.add(this.ground.group, this.forest.group, this.grass.group);
@@ -135,13 +140,13 @@ export class Pages {
     if (this.pages.has(key) || t.inside(x + PAGE / 2, z + PAGE / 2) < 0) return;
     t.put(x, z, PAGE, d.heights, d.surfaces);
     const trees = new TreeSet(PAGE, x + PAGE / 2, z + PAGE / 2); trees.data = d.trees; trees.count = d.trees.length / 5; trees.finish();
-    const group = new THREE.Group(), mesh = new RoadMesh(d.roads, t, false, [x, z, x + PAGE, z + PAGE], d.strips, this.paved), wallsAt = new Map<number, number[]>();
-    for (let i = 0; i < d.walls.length; i += 5) {
-      const [a, b, c, e] = d.walls.subarray(i, i + 4);
-      for (let v = Math.floor(Math.min(b, e) / 16 - 0.1); v <= Math.floor(Math.max(b, e) / 16 + 0.1); v++) for (let u = Math.floor(Math.min(a, c) / 16 - 0.1); u <= Math.floor(Math.max(a, c) / 16 + 0.1); u++) { const k = v * 65536 + u, l = wallsAt.get(k); if (l) l.push(i); else wallsAt.set(k, [i]); }
+    const group = new THREE.Group(), mesh = new RoadMesh(d.roads, t, false, [x, z, x + PAGE, z + PAGE], d.strips, this.paved), wallsAt = new Map<number, number[]>(), railsAt = new Map<number, number[]>(), fine = d.small.map((q) => this.block(q));
+    for (const [list, at] of [[d.walls, wallsAt], [d.rails, railsAt]] as const) for (let i = 0; i < list.length; i += 5) {
+      const [a, b, c, e] = list.subarray(i, i + 4);
+      for (let v = Math.floor(Math.min(b, e) / 16 - 0.1); v <= Math.floor(Math.max(b, e) / 16 + 0.1); v++) for (let u = Math.floor(Math.min(a, c) / 16 - 0.1); u <= Math.floor(Math.max(a, c) / 16 + 0.1); u++) { const k = v * 65536 + u, l = at.get(k); if (l) l.push(i); else at.set(k, [i]); }
     }
     group.add(mesh.group);
-    this.pages.set(key, { px: d.px, pz: d.pz, roads: d.roads, index: new RoadIndex(d.roads), skin: d.skin, trees, walls: d.walls, wallsAt, mesh, group });
+    this.pages.set(key, { px: d.px, pz: d.pz, roads: d.roads, index: new RoadIndex(d.roads), skin: d.skin, trees, walls: d.walls, wallsAt, rails: d.rails, railsAt, fine, mesh, group });
     this.near.clear();
     this.held.value[(d.pz & (SPAN - 1)) * SPAN + (d.px & (SPAN - 1))].set(d.px, d.pz);
     this.ground.addPage(x, z, d.patches);
@@ -149,7 +154,9 @@ export class Pages {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.water.pos, 3)); g.setAttribute('flow', new THREE.BufferAttribute(d.water.flow, 4)); g.setIndex(new THREE.BufferAttribute(d.water.idx, 1));
       const m = new THREE.Mesh(g, this.water); m.renderOrder = 2; group.add(m);
     }
+    t.mire.add(key, d.pools); const wet = this.puddles.mesh(d.pools); if (wet) group.add(wet);
     for (const q of d.masses) group.add(this.block(q));
+    for (const q of d.tall) group.add(this.block(q)); for (const q of fine) { q.geometry.computeBoundingSphere(); group.add(q); }
     this.group.add(group);
     // Bring back what the player changed here.
     this.quiet = true;
@@ -167,7 +174,7 @@ export class Pages {
   }
   private drop(key: string, p: Page) {
     for (const e of this.edits.values()) if (pageOf(e.x) === p.px && pageOf(e.z) === p.pz) this.keep(e);
-    this.pages.delete(key); this.near.clear();
+    this.pages.delete(key); this.near.clear(); this.t.mire.remove(key);
     const h = this.held.value[(p.pz & (SPAN - 1)) * SPAN + (p.px & (SPAN - 1))]; if (h.x === p.px && h.y === p.pz) h.set(1e9, 1e9);
     this.ground.dropPage(p.px * PAGE, p.pz * PAGE); this.forest.remove(key);
     p.mesh.dispose(); this.group.remove(p.group);
@@ -192,7 +199,7 @@ export class Pages {
   get trouble() { return this.lastError; }
 
   /** Once a frame: keep the window round the bike and put new pages in place. */
-  update(x: number, z: number, eye: THREE.Vector3, dt: number) {
+  update(x: number, z: number, eye: THREE.Vector3, dt: number, wheels?: Wheel[]) {
     const { t } = this, far = PAGE * 0.62;
     if (Math.abs(x - t.cx) > far || Math.abs(z - t.cz) > far) {
       const cx = Math.abs(x - t.cx) > far ? this.middle(x) : t.cx, cz = Math.abs(z - t.cz) > far ? this.middle(z) : t.cz, a = cx / PAGE - SPAN / 2, b = cz / PAGE - SPAN / 2;
@@ -202,7 +209,8 @@ export class Pages {
     }
     if (Math.hypot(x - this.backAsked.x, z - this.backAsked.y) > 1800) this.askBack(x, z);
     this.work(BUDGET);
-    this.water.uniforms.time.value += dt;
+    this.water.uniforms.time.value += dt; this.puddles.update(dt, wheels);
+    for (const p of this.pages.values()) for (const m of p.fine) { const s = m.geometry.boundingSphere!; m.visible = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) < 420 * SIGHT.detail + s.radius; }
     this.forest.update(eye); this.grass.update(eye, dt); this.ground.update(eye);
   }
   private work(ms: number) { const end = performance.now() + ms; while (this.jobs.length && performance.now() < end) if (this.jobs[0].next().done) this.jobs.shift(); }
@@ -240,14 +248,25 @@ export class Pages {
         const [a, b, c, e, h] = p.walls.subarray(q, q + 5), L = Math.hypot(c - a, e - b), n = Math.max(1, Math.ceil(L / 0.7)), r = 0.9;
         for (let s = 0; s <= n; s++) { const f = s / n, X = a + (c - a) * f - ((e - b) / L) * r, Z = b + (e - b) * f + ((c - a) / L) * r; if (Math.abs(X - mx) < 6.5 && Math.abs(Z - mz) < 6.5) list.push({ x: X, z: Z, r, h, wall: true }); }
       }
+      // Fences and poles: thinner posts, a little closer together.
+      const been = new Set<number>();
+      for (let v = Math.floor((mz - 6) / 16); v <= Math.floor((mz + 6) / 16); v++) for (let u = Math.floor((mx - 6) / 16); u <= Math.floor((mx + 6) / 16); u++) for (const q of p.railsAt.get(v * 65536 + u) ?? []) {
+        if (been.has(q)) continue; been.add(q);
+        const [a, b, c, e, h] = p.rails.subarray(q, q + 5), n = Math.ceil(Math.hypot(c - a, e - b) / 0.4);
+        for (let s = n ? 1 : 0; s <= n; s++) { const f = n ? s / n : 0, X = a + (c - a) * f, Z = b + (e - b) * f; if (Math.abs(X - mx) < 6.5 && Math.abs(Z - mz) < 6.5) list.push({ x: X, z: Z, r: n ? 0.22 : 0.15, h, fence: n > 0 }); }
+      }
     }
     this.near.set(key, list);
     return list;
   }
 
   /** After the graphics change. */
+  mow(on: boolean) { if (this.live) this.grass.group.visible = !on; }
   look() { if (this.live) { this.forest.look(); this.grass = this.grass.again(); } }
-  private askBack(x: number, z: number) { x = Math.round(x / 256) * 256; z = Math.round(z / 256) * 256; this.backAsked.set(x, z); this.send({ far: [x, z] }); }
+  /** Draw this far from now on. */
+  see(view: number) { if (!this.live) return; this.ground.see = this.forest.see = view; if (this.backStep !== backStep()) this.askBack(this.backAsked.x, this.backAsked.y); }
+  private backStep = 0;
+  private askBack(x: number, z: number) { this.backStep = backStep(); x = Math.round(x / 256) * 256; z = Math.round(z / 256) * 256; this.backAsked.set(x, z); this.send({ far: [x, z, this.backStep] }); }
   private showBack(m: Extract<FromWorker, { far: Patch }>) {
     const Q = 208, idx = new Uint32Array(Q * Q * 6); let o = 0;
     for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const a = j * (Q + 1) + i, c = a + Q + 1; idx.set([a, c, a + 1, a + 1, c, c + 1], o); o += 6; }
@@ -273,11 +292,13 @@ export class Pages {
     if (!this.live) return;
     this.live = false; this.jobs = [];
     for (const [k, p] of [...this.pages]) this.drop(k, p);
-    this.ground.dispose(); this.forest.dispose(); this.grass.dispose(); this.water.dispose(); this.paved.dispose(); this.built.dispose();
+    this.ground.dispose(); this.forest.dispose(); this.grass.dispose(); this.water.dispose(); this.puddles.dispose(); this.paved.dispose(); this.built.dispose();
     if (this.back) { this.back.geometry.dispose(); (this.back.material as THREE.Material).dispose(); }
     this.group.removeFromParent();
   }
 }
+/** Metres a square of the distant land, which decides how far it reaches. */
+const backStep = () => (SIGHT.view > 6000 ? 128 : 64);
 const BALE = SPECIES.findIndex((s) => s.name === 'bale');
 
 function buildingMaterial() {

@@ -24,8 +24,11 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/physics/world.ts` | The `World` interface the bike rides on, and ground types |
 | `src/world/` | Editable heightfield, demo track generator, terrain mesh, scenery |
 | `src/editor/` | Sculpting tools, 2D heightmap, image import/export, saving |
-| `src/v2/` | V2 Easy riding: `bike.ts` (`EasyBike`, same engine, tyres and suspension, but the bike holds the lean you ask for; tune it in `FEEL`) and `input.ts`. V1 Raw is `src/physics/motorcycle.ts` + `rider.ts`. H or the menu swaps them |
-| `src/v3/bike.ts` | V3 Mix: V1's whole bike (`BlendBike extends Motorcycle`) with a rider who steers like V2. Their hold on the lean is limited and fades as a tyre slides, so lowsides, highsides and loop-outs come from the raw physics. Tune it in `BLEND` |
+| `src/v3/bike.ts` | MAIN PHYSICS: the raw bike (`BlendBike extends Motorcycle`) with a rider who leans it for you. Their hold on the lean is limited and fades as a tyre slides, so lowsides, highsides and loop-outs come from the raw physics. Tune it in `BLEND` |
+| `src/physics/motorcycle.ts`, `rider.ts` | The bike itself, and REAL/IMPOSSIBLE, where you work the bars and your weight by hand. H or the menu swaps the two. `npm test` leaves out REAL/IMPOSSIBLE riding |
+| `src/world/hillclimb.ts` | Random hillclimbs. `planHill(seed)` decides the pitches, flat spots, creek crossings, rocks and trees; `buildHill` makes the ground. One seed is always the same hill, which is how a ride shares it |
+| `src/world/hillDesign.ts` | Hills you build: sections with a steepness, length, bend and trouble, turned into the same plan a random hill uses. Also hill codes for sharing, and the saved list (`my-hills` in localStorage) |
+| `src/editor/hillBuilder.ts`, `hillView.ts` | The hill builder's panel, handles and side view, and its live 3D preview. The preview runs `buildHill` in draft mode, so what you see is what you ride |
 | `src/phone.ts`, `src/input/touch.ts` | Phones only (`PHONE`): on-screen controls feeding the same inputs as the keys, a phone layout (`.phone` in `style.css`) and lighter drawing. Everything else is untouched elsewhere |
 | `src/ui/miniMap.ts`, `bigMap.ts` | The round, heading-up mini map, always on screen. A click or K opens the fullscreen one, which pauses the ride: drag, scroll to zoom, north up |
 | `src/world/endlessRoad.ts` | Flat road that never ends; scenery repeats every `REPEAT` metres and hops along with the bike |
@@ -35,10 +38,50 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/graphics/` | Graphics V2, next to V1's original look. J or the menu swaps them live. V2 only adds to materials while it's on (`enhance` and `twoLooks` in `materials.ts`), so V1's shaders stay as they were. `settings.ts` holds the sliders and what each level means, `weather.ts` how the weather changes (`WEATHER.now`, with `gSkies` and `gWet` in the shaders), `rain.ts` the drops, splashes and lightning, `glsl.ts` the sky, clouds and haze everything shares, `bake.ts` the ground textures (drawn on the graphics card at start), `post.ts` contact shading, glow and the last frame that water mirrors, `water.ts` V2's water, `world.ts` ties it together |
 | `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
 | `src/world/water.ts` | Moving water for streams and the lake |
+| `src/garage/setup.ts`, `src/ui/garage.ts` | Every part, piece of gear and colour, and the screen that picks them. I or the menu opens it |
+| `src/render/bike2.ts`, `bikeParts.ts`, `rider2.ts`, `kit.ts` | The V2 models. `kit.ts` bakes many shapes into one mesh so detail stays cheap. V1's are `bikeModel.ts` and `riderModel.ts`; `models.ts` picks |
+| `src/traffic/` | Cars on paved roads |
+| `src/race/` | The daily race: `course.ts` plans the course and jumps, `run.ts` times it, `board.ts` is the leader board, `view.ts` draws the gates and signs |
+| `src/net/group.ts`, `src/render/riders.ts` | Riding together, in the browser |
+| `server/` | Riding together, on the laptop: `host.ts` (the command), `ride.ts` (passes riders along), `races.ts` (the shared board), `pi-setup.sh` |
 | `src/roads/` | Real places: OpenStreetMap roads, elevation tiles, and the builder that turns them into terrain |
 | `src/render/` | Bike and rider models, cameras (add a view to `VIEWS` in `cameras.ts`), dust and tyre tracks |
 | `src/audio/`, `public/engine-worklet.js` | Synthesised engine, wind, tyre and impact sound |
 | `src/game.ts` | The loop that ties it together |
+
+## Riding together
+
+On the laptop, with everyone on the same network:
+
+```bash
+npm run host
+```
+
+It builds the game and prints one link for you and one for friends. Keep the window open while you ride.
+
+To go through a Raspberry Pi, the laptop logs in to the Pi with ssh and the Pi passes one port back to it. Copy
+`server/pi-setup.sh` to the Pi and run `sh pi-setup.sh` there once, then on the laptop:
+
+```bash
+npm run host -- --pi pi@raspberrypi.local
+```
+
+For friends outside your home, forward TCP port 8080 on your router to the Pi and add `--address your.public.address:8080`
+so the printed link is right. Other options: `--port`, and `--code` to keep the same link each time.
+
+- The link holds the ride code, and anyone with it can join. The connection is plain http, not encrypted.
+- Riders can't hit each other. Traffic and the terrain editor are off while riding together, and the host picks the world.
+
+## Daily race
+
+Summit Drop starts beside the mountain's summit. O or the menu takes you there; R goes back to the last gate with the clock
+running. The course is the same every day and the board starts fresh each day. Alone, times stay in the browser. Riding
+together, the laptop keeps them in `server/data/races.json`. Times come from each player's own game, so the board trusts them.
+
+## Garage
+
+To add a part, add its name to `BIKE_PARTS` or `RIDER_PARTS` in `src/garage/setup.ts` and draw it in `bike2.ts` or
+`rider2.ts`. Parts never change the physics; the exhaust changes the sound.
 
 ## How the physics works
 
@@ -76,6 +119,17 @@ The game opens by asking where to ride (or skip to a demo). Pick a place there o
 2. `build.ts` resamples the heights to a 1 m grid, then grades each road: smoothed, limited to a realistic
    slope for its class, matched at junctions, and carved into the hillside. Limits are in `MAX_GRADE`.
 3. `roadMesh.ts` drapes pavement and paint on top. Dirt and gravel are surfaces in the terrain; `src/world/lanes.ts` tells V2 where the middle of a dirt road is, for its ruts.
+
+Vermont and New Hampshire also publish the legal class of every road. `classes.ts` asks the state's own map service (VTrans, NHDOT)
+which are Class 4, Class VI or legal trails, matches them to the OSM roads, and adds the ones OSM lacks. If a state's
+service is down the place still loads, without classes. The "Vermont trail" button is Eagle Ledge Trail near Worcester, VT (`VERMONT` in `src/ui/menu.ts`).
+
+### Mud and puddles
+
+Unpaved legal trails and Class 4 / VI roads are mostly firm. `Region.muddy()` in `build.ts` softens random stretches, dips and level spots and digs
+hollows there; plain OSM tracks get less of it. `src/physics/mud.ts` (`MIRE`) sinks the wheels, ploughs, takes grip and flings mud. `src/world/mire.ts` keeps
+the water level in each hollow and where wheels have churned the ground. `src/world/puddles.ts` draws the water, `effects.ts` the ruts.
+Rain comes from Graphics V2's weather, so puddles only fill with V2 graphics on.
 
 Width, surface and class come from OSM tags, with defaults in `CLASS` and `surfaceOf`. The ground is a
 heightfield, so tunnels are left out and a bridge over another road becomes a level crossing.

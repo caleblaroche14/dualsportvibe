@@ -9,6 +9,7 @@ export class MapPicker {
   private g: CanvasRenderingContext2D;
 
   constructor(private c: HTMLCanvasElement, private moved: () => void) {
+    new ResizeObserver(() => this.draw()).observe(c); // also when it's first shown: hidden, there is nothing to draw on
     this.g = c.getContext('2d')!;
     let drag = false, at = [0, 0];
     c.addEventListener('pointerdown', (e) => { drag = true; at = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); });

@@ -1,3 +1,4 @@
+import { characterOf, soilAt, type RoadStyle } from './character';
 import type { Frame, LatLon } from './geo';
 
 /** One mapped road, in local metres. */
@@ -13,6 +14,13 @@ export interface Way {
   surface: number;
   oneway: boolean;
   bridge: boolean;
+  /** What the state calls it, if that's Class 4, Class VI or a legal trail. */
+  legal?: string;
+  /** 0..1, how often its dirt turns soft. */
+  mud: number;
+  style: RoadStyle;
+  /** Width of the dirt or gravel strip beside the pavement (m). */
+  shoulder: number;
 }
 export type Box = [x0: number, z0: number, x1: number, z1: number];
 export type AreaKind = 'wood' | 'water' | 'field' | 'grass' | 'scrub' | 'bare' | 'sand' | 'built';
@@ -82,7 +90,8 @@ export function parseOsm(elements: Element[], f: Frame): OsmData {
       const cls = CLASS[t.highway.replace('_link', '')];
       if (!cls || !e.geometry || !e.nodes || e.geometry.length < 2) continue;
       if (t.tunnel && t.tunnel !== 'no') continue; // a heightfield has no underneath
-      const [rank, width] = cls, link = t.highway.endsWith('_link');
+      const rough = !!t.legal && t.ground !== 'paved' && t.surface !== 'paved';
+      const [rank, width] = rough ? (t.ground === 'gravel' ? [3, 4] : [2, t.legal === 'Legal trail' ? 2.6 : 3.2]) : cls, link = t.highway.endsWith('_link');
       const tagged = parseFloat(t.width ?? ''), lanes = parseInt(t.lanes ?? '');
       let w = tagged > 1 && tagged < 30 ? tagged : rank >= 3 && lanes > 0 && lanes < 9 ? Math.max(lanes * 3.2, 3.6) : link || (t.oneway === 'yes' && rank < 7) ? Math.min(width, 5) : width;
       w = Math.max(w, 1.6);
@@ -94,9 +103,12 @@ export function parseOsm(elements: Element[], f: Frame): OsmData {
         pts.push([x, z]); nodes.push(e.nodes![i]);
       });
       if (pts.length < 2) continue;
+      const name = [t.ref?.split(';')[0], t.name].filter(Boolean).join(' · ') || (rank <= 1 ? 'Trail' : rank === 2 ? 'Dirt track' : 'Unnamed road');
+      const { wide, shoulder, ...style } = characterOf(name, id, rank, soilAt(f.origin.lat, f.origin.lon, pts[0][0], pts[0][1]));
+      if (!(tagged > 1)) w *= wide;
       out.ways.push({
-        id, nodes, pts, rank, half: w / 2, surface: surfaceOf(t, rank), oneway: t.oneway === 'yes' || t.highway === 'motorway', bridge: !!t.bridge && t.bridge !== 'no',
-        name: [t.ref?.split(';')[0], t.name].filter(Boolean).join(' · ') || (rank <= 1 ? 'Trail' : rank === 2 ? 'Dirt track' : 'Unnamed road'),
+        id, nodes, pts, rank, style, shoulder, half: w / 2, surface: rough ? (t.ground === 'gravel' ? GRAVEL : DIRT) : surfaceOf(t, rank), legal: t.legal, mud: rough ? (t.ground === 'gravel' ? 0 : 1) : rank <= 2 && !t.surface && !t.tracktype ? 0.45 : 0, oneway: t.oneway === 'yes' || t.highway === 'motorway', bridge: !!t.bridge && t.bridge !== 'no',
+        name,
       });
     } else if (t.natural === 'coastline') out.coast = true;
     else if (t.building) {

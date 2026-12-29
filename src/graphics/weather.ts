@@ -29,6 +29,8 @@ export class Weather {
   now: Air = { ...LOOK.clear };
   /** How wet the ground is. It lags behind the rain, and dries slowly. */
   wet = 0;
+  /** How full the puddles are. They swell over a few minutes of rain, and take longer to drain. */
+  pools = 0;
   /** Lightning, 0 to 1. */
   flash = 0;
   /** Lightning struck: how far off, in metres. */
@@ -53,6 +55,7 @@ export class Weather {
     for (const n of KEYS) this.now[n] = this.from[n] + (to[n] - this.from[n]) * k;
     this.now.rain *= 0.84 + 0.16 * Math.sin(this.clock * 0.21) * Math.sin(this.clock * 0.077 + 1); // it comes in waves
     this.wet += this.now.rain > this.wet ? (Math.min(1, this.now.rain * 1.5) - this.wet) * (1 - Math.exp(-dt / 14)) : -Math.min(this.wet, dt / 150);
+    this.pools += this.now.rain > 0.05 ? (Math.min(1, this.now.rain * 1.7) - this.pools) * (this.now.rain * 1.7 > this.pools ? 1 - Math.exp(-dt / 70) : 0) : -Math.min(this.pools, dt / 420);
     // Lightning: two quick pulses, then quiet for a while.
     this.lit += dt;
     if (this.now.dark > 0.6 && this.now.rain > 0.5 && (this.bolt -= dt) < 0) { this.bolt = 7 + this.rnd() * 16; this.lit = 0; this.onStrike?.(500 + this.rnd() * 2600); }
@@ -60,5 +63,5 @@ export class Weather {
   }
 }
 export const WEATHER = new Weather();
-export function loadWeather() { const s = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY); if (s && s !== 'auto' && s in SKIES) { WEATHER.pick(s as Sky); for (let i = 0; i < 60; i++) WEATHER.update(0.5); } } // already under way when the game opens
+export function loadWeather() { const s = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY); if (s && s !== 'auto' && s in SKIES) { WEATHER.pick(s as Sky); for (let i = 0; i < 400; i++) WEATHER.update(0.5); } } // already under way when the game opens
 export function pickWeather(c: Choice) { WEATHER.pick(c); localStorage.setItem(KEY, c); }

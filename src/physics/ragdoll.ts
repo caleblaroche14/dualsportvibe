@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp } from './math';
 import { InjuryLog, type Region } from './injuries';
-import type { World } from './world';
+import { boxHit, type World } from './world';
 
 /**
  * The rider once thrown: 13 rigid bodies joined by 12 joints with human ranges of motion.
@@ -152,7 +152,11 @@ export class Ragdoll {
   }
 
   step(h: number, world: World, hull?: Hull) {
-    if (this.resting) return;
+    if (this.resting) {
+      const at = this.bodies[P.chest].x;
+      if (!world.traffic?.movers.some((m) => Math.hypot(m.x - at.x, m.z - at.z) < 5 && Math.hypot(m.vx, m.vz) > 0.5)) return;
+      this.resting = false; this.still = 0;
+    }
     this.time += h;
     const bs = this.bodies;
     for (const b of bs) { b.f.set(0, -G * b.m, 0); b.t.set(0, 0, 0); }
@@ -265,7 +269,7 @@ export class Ragdoll {
   }
 
   private contacts(h: number, world: World, hull?: Hull) {
-    const c0 = this.bodies[P.chest].x, trees = world.obstaclesNear?.(c0.x, c0.z);
+    const c0 = this.bodies[P.chest].x, trees = world.obstaclesNear?.(c0.x, c0.z), cars = world.traffic?.movers;
     if (hull) _hq.copy(hull.quat).conjugate();
     for (const o of this.balls) {
       const b = this.bodies[o.body], r = _r.copy(o.at).applyQuaternion(b.q), p = _p.copy(b.x).add(r);
@@ -282,6 +286,10 @@ export class Ragdoll {
         const dx = p.x - t.x, dz = p.z - t.z, d = Math.hypot(dx, dz);
         if (d >= t.r + o.r || d < 1e-4 || p.y > world.heightAt(t.x, t.z) + t.h) continue;
         this.push(o, b, r, _n.set(dx / d, 0, dz / d), _v.copy(r).cross(b.w).negate().add(b.v), Math.min(0.12, t.r + o.r - d), 1, 0.5, h);
+      }
+      if (cars) for (const m of cars) if (boxHit(m, p.x, p.y, p.z, o.r, _hit)) {
+        const v = _v.copy(r).cross(b.w).negate().add(b.v); v.x -= m.vx; v.z -= m.vz;
+        this.push(o, b, r, _n.set(_hit[0], _hit[1], _hit[2]), v, Math.min(0.12, _hit[3]), 0.5, 0.4, h); // panels give a little
       }
       if (hull) this.hitBike(o, b, r, p, hull, h);
     }
@@ -336,6 +344,7 @@ function turn(q: Quaternion, v: Vector3, s: number) {
   q.set(a + x * d + y * c - z * b, b + y * d + z * a - x * c, c + z * d + x * b - y * a, d - x * a - y * b - z * c).normalize();
 }
 
+const _hit = [0, 0, 0, 0];
 const UP = V(0, 1, 0), _m = new Matrix4();
 const _a = V(), _b = V(), _c = V(), _d = V(), _f = V(), _n = V(), _p = V(), _r = V(), _s = V(), _u = V(), _v = V(), _w = V(), _ra = V(), _rb = V(), _hv = V(), _hp = V();
 const _q = new Quaternion(), _q2 = new Quaternion(), _q3 = new Quaternion(), _qi = new Quaternion(), _hq = new Quaternion();

@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
-import { Motorcycle } from '../src/physics/motorcycle';
+import type { Motorcycle } from '../src/physics/motorcycle';
+import { BlendBike } from '../src/v3/bike';
 import { neutralInput, type RiderInput } from '../src/physics/rider';
 import { BIKES } from '../src/physics/specs';
 import { SURFACES, type World } from '../src/physics/world';
@@ -14,7 +15,7 @@ export function fnWorld(h: (x: number, z: number) => number = () => 0, surface =
   };
 }
 export function rig(bike = 0, world = fnWorld()) {
-  const b = new Motorcycle(BIKES[bike], world);
+  const b: Motorcycle = new BlendBike(BIKES[bike], world);
   b.place(0, 0, 0);
   const inp = neutralInput();
   let t = 0;

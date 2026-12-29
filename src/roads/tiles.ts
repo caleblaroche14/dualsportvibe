@@ -32,7 +32,7 @@ export async function trimTiles() {
 }
 
 // ------------------------------------------------------- the tile format (Mapbox Vector Tile, a protocol buffer)
-type Pt = [number, number];
+export type Pt = [number, number];
 export interface Feature { kind: number; tags: Record<string, string | number | boolean>; parts: Pt[][] }
 export interface Layer { extent: number; features: Feature[] }
 class Reader {
@@ -84,7 +84,7 @@ export function readTile(b: Uint8Array, wanted: Set<string>): Record<string, Lay
 
 // ------------------------------------------------------- from tiles back to a road network
 const LAYERS = new Set(['transportation', 'transportation_name', 'building', 'water', 'waterway', 'landcover', 'landuse']);
-const E = 4096;
+export const E = 4096;
 /** Points this close (tile units, about 0.4 m each) are the same junction. */
 const SAME = 2.5;
 /** Gives every spot where roads meet one number, across all tiles. */
@@ -100,7 +100,7 @@ export class Nodes {
 }
 
 /** Cut a line to the tile, so neighbouring tiles share end points instead of overlapping. */
-function clipLine(p: Pt[]): Pt[][] {
+export function clipLine(p: Pt[]): Pt[][] {
   const out: Pt[][] = []; let now: Pt[] = [];
   for (let i = 0; i + 1 < p.length; i++) {
     const [ax, ay] = p[i], dx = p[i + 1][0] - ax, dy = p[i + 1][1] - ay; let t0 = 0, t1 = 1, ok = true;

@@ -1,7 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { BikeSpec, WheelSpec } from './specs';
 import type { Surface, World } from './world';
-import { SURFACES } from './world';
+import { boxHit, SURFACES } from './world';
+import { press, slick } from './mud';
 import { Ragdoll } from './ragdoll';
 import { seat } from './seat';
 import { Drivetrain } from './drivetrain';
@@ -34,6 +35,10 @@ export class Wheel {
   mu = 0.9;
   peakSlipX = 0.17;
   surface: Surface = SURFACES[0];
+  /** How far it has sunk into soft ground, and how deep the water is there (m). */
+  sink = 0; water = 0;
+  /** Push from mud and water: along and across, N. */
+  tugX = 0; tugY = 0;
   contact = new Vector3();
   normal = new Vector3(0, 1, 0);
   hub = new Vector3();
@@ -42,7 +47,7 @@ export class Wheel {
 
 interface BodyPoint { p: Vector3; r: number; crash: boolean }
 
-export type CrashReason = '' | 'Lowside' | 'Highside' | 'Went over the bars' | 'Looped out' | 'Hit the ground' | 'Hit a tree' | 'Hit a wall' | 'Landed too hard';
+export type CrashReason = '' | 'Lowside' | 'Highside' | 'Went over the bars' | 'Looped out' | 'Hit the ground' | 'Hit a tree' | 'Hit a wall' | 'Hit a fence' | 'Hit a rock' | 'Hit a car' | 'Hit a truck' | 'Hit by a car' | 'Hit by a truck' | 'Landed too hard';
 
 /**
  * Motorcycle dynamics.
@@ -159,7 +164,7 @@ export class Motorcycle {
     for (let i = 0; i <= 4; i++) {
       const t = (seconds * i) / 4, a = -this.omega.y * t / 2, c = Math.cos(a), n = Math.sin(a), { x, z } = this.vel;
       const s = this.world.surfaceAt(this.pos.x + (x * c - z * n) * t, this.pos.z + (x * n + z * c) * t);
-      worst = Math.min(worst, s.mu * this.gripScale * (g ? g.hard + (g.loose - g.hard) * Math.min(1, s.loose * 2) : 1));
+      worst = Math.min(worst, s.mu * slick(this.world, s) * this.gripScale * (g ? g.hard + (g.loose - g.hard) * Math.min(1, s.loose * 2) : 1));
     }
     return worst;
   }
@@ -295,11 +300,12 @@ export class Motorcycle {
         w.peakSlipX = surf.peakSlipX;
         w.vx = vc.dot(fdir);
         w.vy = vc.dot(sdir);
+        press(w, world, surf, load, w.omega * rEff, dt);
         const o = stepTyre(w.tyre, dt, surf, w.mu, load, w.vx, w.vy, w.omega * rEff, camber, this.tyreOut);
         w.rho = o.rho; w.slipX = o.slipX; w.fx = o.fx; w.fy = o.fy;
         force.copy(N).multiplyScalar(load).addScaledVector(fdir, o.fx).addScaledVector(sdir, o.fy);
       } else {
-        stepTyre(w.tyre, dt, w.surface, 1, 0, 0, 0, 0, 0, this.tyreOut);
+        stepTyre(w.tyre, dt, w.surface, 1, 0, 0, 0, 0, 0, this.tyreOut); w.sink = approach(w.sink, 0, dt * 0.8); w.water = 0;
         w.rho = w.slipX = w.fx = w.fy = w.vx = w.vy = 0;
       }
       w.load = load;
@@ -309,7 +315,7 @@ export class Motorcycle {
       let spin = w.omega + (axleL.dot(_u.copy(P).sub(hub).cross(force)) * dt) / s.inertia * (load > 0 ? 1 : 0);
       if (load > 0) spin = approach(spin, 0, (w.surface.rolling * load * s.radius * dt) / s.inertia);
       if (!isFront) {
-        _drive.throttle = act.throttle; _drive.clutch = act.clutch; _drive.autoClutch = this.assists.autoClutch;
+        _drive.throttle = act.throttle; _drive.clutch = act.clutch; _drive.autoClutch = this.assists.autoClutch; _drive.blip = this.assists.autoShift; // the gearbox robot rev-matches, you have to do it yourself
         spin = this.drive.step(dt, spin, s.inertia, _drive);
       }
       const brake = (isFront ? act.frontBrake : act.rearBrake) * s.maxBrake + 0.6;
@@ -317,6 +323,7 @@ export class Motorcycle {
       w.omega = spin;
       w.angle += spin * dt;
       const spinAcc = (spin - before) / dt;
+      if (load > 0 && (w.tugX || w.tugY)) force.addScaledVector(_fd, w.tugX).addScaledVector(_sd, w.tugY); // pushes the bike, not the wheel's spin
 
       // --- suspension ---
       const x = w.x;
@@ -353,7 +360,7 @@ export class Motorcycle {
         if (load > 0) steerTorque += eDown.dot(_t.copy(P).sub(pivot).cross(force));
       }
     }
-    T.addScaledVector(right, spec.engine.inertia * this.drive.crankAccel);
+    T.addScaledVector(right, (spec.engine.inertia + spec.engine.shaft) * this.drive.crankAccel);
 
     // -------------------------------------------------------------- steering
     const prevRate = this.steerRate;
@@ -448,8 +455,8 @@ export class Motorcycle {
    * bottom. Fills w.contact / w.normal, returns penetration depth.
    */
   private findContact(w: Wheel, axle: Vector3): number {
-    const C = w.hub, { radius, tube } = w.spec, ring = radius - tube;
-    const ground = this.world.heightAt(C.x, C.z);
+    const C = w.hub, { sink } = w, { radius, tube } = w.spec, ring = radius - tube;
+    const ground = this.world.heightAt(C.x, C.z) - sink;
     if (C.y - ground > radius + 1.2) { w.contact.copy(C).y -= radius; return 0; }
     const down = _d.set(0, -1, 0).addScaledVector(axle, axle.y).normalize();
     const ahead = _h.copy(down).cross(axle);
@@ -460,7 +467,7 @@ export class Motorcycle {
       const c = Math.cos(a) * ring, s = Math.sin(a) * ring;
       const x = C.x + down.x * c + ahead.x * s, z = C.z + down.z * c + ahead.z * s;
       const y = C.y + down.y * c + ahead.y * s;
-      const d = y - this.world.heightAt(x, z);
+      const d = y - this.world.heightAt(x, z) + sink;
       if (d < best) { best = d; bestI = i; }
     }
     if (best > tube + 0.25) { w.contact.copy(C).addScaledVector(down, radius); return 0; }
@@ -470,7 +477,7 @@ export class Motorcycle {
     let dist = 0;
     for (let k = 0; k < 3; k++) {
       this.world.normalAt(P.x, P.z, w.normal);
-      dist = (P.y - this.world.heightAt(P.x, P.z)) * w.normal.y;
+      dist = (P.y - this.world.heightAt(P.x, P.z) + sink) * w.normal.y;
       if (k === 2) break;
       const dir = _c.copy(w.normal).negate();
       dir.addScaledVector(axle, -dir.dot(axle));
@@ -512,7 +519,8 @@ export class Motorcycle {
 
   private bodyContacts() {
     const { world, R } = this;
-    const obstacles = world.obstaclesNear?.(this.pos.x, this.pos.z);
+    const obstacles = world.obstaclesNear?.(this.pos.x, this.pos.z), cars = !!world.traffic?.movers.length;
+    if (cars) world.traffic!.advance(1 / SUBSTEPS_PER_SECOND);
     for (const bp of this.bodyPoints) {
       const p = _u.copy(bp.p).applyMatrix4(R).add(this.pos);
       const gap = p.y - world.heightAt(p.x, p.z) - bp.r;
@@ -525,6 +533,11 @@ export class Motorcycle {
         }
       }
       if (obstacles) this.hitObstacles(obstacles, p, bp.r, 0);
+      if (cars) this.hitCars(_u.copy(bp.p).applyMatrix4(R).add(this.pos), bp.r);
+    }
+    if (cars) {
+      for (const w of this.wheels) this.hitCars(_u.copy(w.hub), w.spec.radius * 0.9);
+      if (this.rider.attached) this.hitCars(_u.copy(this.rider.pos), 0.25);
     }
     if (obstacles?.length) {
       for (const w of this.wheels) this.hitObstacles(obstacles, _u.copy(w.hub), w.spec.radius * 0.8, 3);
@@ -539,7 +552,22 @@ export class Motorcycle {
       const n = _n.set(dx / d, 0, dz / d);
       const closing = -this.pointVel(p, _v).dot(n);
       this.penalty(p, n, o.r + r - d, 50000, 1200, 0.4);
-      if (closing > Math.max(5, minSpeed)) this.crash(o.wall ? 'Hit a wall' : 'Hit a tree');
+      if (closing > Math.max(5, minSpeed)) this.crash(o.rock ? 'Hit a rock' : o.fence ? 'Hit a fence' : o.wall ? 'Hit a wall' : 'Hit a tree');
+    }
+  }
+
+  private hitCars(p: Vector3, r: number) {
+    for (const m of this.world.traffic!.movers) {
+      if (!boxHit(m, p.x, p.y, p.z, r, _hit)) continue;
+      const n = _n.set(_hit[0], _hit[1], _hit[2]), v = this.pointVel(p, _v), own = -v.dot(n);
+      v.x -= m.vx; v.z -= m.vz;
+      const closing = -v.dot(n), fn = Math.min(90000, Math.max(0, 110000 * Math.min(_hit[3], 0.6) + 1500 * closing));
+      if (fn > this.impact) this.impact = fn;
+      const vt = v.addScaledVector(n, closing), s = vt.length(), f = _f.copy(n).multiplyScalar(fn);
+      if (s > 1e-4) f.addScaledVector(vt, -(0.4 * fn * Math.min(1, s / 0.25)) / s);
+      this.addForce(f, p);
+      m.px -= f.x / SUBSTEPS_PER_SECOND; m.pz -= f.z / SUBSTEPS_PER_SECOND;
+      if (closing > 5 && _hit[1] === 0) this.crash(closing - own > Math.max(own, 0) ? (m.truck ? 'Hit by a truck' : 'Hit by a car') : m.truck ? 'Hit a truck' : 'Hit a car');
     }
   }
 
@@ -577,7 +605,8 @@ const IDLE = {
   steerTorque: 0, rollTorque: 0, pitchTorque: 0, yawTorque: 0, paddle: 0, throttle: 0, frontBrake: 0, rearBrake: 0, clutch: 1, leanX: 0, push: 0,
   offset: [0, 0, 0] as [number, number, number], offsetVel: [0, 0, 0] as [number, number, number], feet: 0,
 };
-const _drive = { throttle: 0, clutch: 0, autoClutch: true };
+const _drive = { throttle: 0, clutch: 0, autoClutch: true, blip: false };
+const _hit = [0, 0, 0, 0];
 const v3 = () => new Vector3();
 const _t = v3(), _u = v3(), _v = v3(), _a = v3(), _f = v3(), _f2 = v3(), _r = v3(), _c = v3(), _d = v3(), _h = v3();
 const _fd = v3(), _sd = v3(), _n = v3(), _axis = v3(), _axle = v3(), _pivot = v3(), _eDown = v3();

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { AIR } from '../graphics/glsl';
 import { enhance, twoLooks } from '../graphics/materials';
-import { GFX, level } from '../graphics/settings';
+import { GFX, HAZE, level } from '../graphics/settings';
 import { Birds } from './birds';
 import type { Terrain } from './terrain';
 import type { Plant } from './demoTrack';
@@ -23,7 +23,7 @@ export class Scenery {
 
   constructor(private scene: THREE.Scene, private terrain: Terrain, plants: Plant[], view = 420, clear = 0.26) {
     const horizon = new THREE.Color(0xc9d6dc);
-    scene.fog = new THREE.Fog(horizon, view * clear, view);
+    scene.fog = new THREE.Fog(horizon, view * clear, view); HAZE.set(view * clear, view);
     this.group.add(this.fill, this.sun2);
     this.sun2.position.copy(SUN).multiplyScalar(100);
     this.sun2.shadow.bias = -0.0003; this.sun2.shadow.normalBias = 0.05; this.sun2.shadow.radius = 1.6;
@@ -132,6 +132,8 @@ export class Scenery {
     }
   }
 
+  /** Nothing grown properly stands in for these plants, so show them in every look. */
+  keep = false;
   private shifted = 0;
   /** Slide all the plants along x, for the endless road. */
   slide(x: number) {
@@ -147,7 +149,7 @@ export class Scenery {
     const f = this.sun.target.position.set(Math.round(focus.x / step) * step, focus.y, Math.round(focus.z / step) * step);
     this.sun.position.copy(f).addScaledVector(SUN, 80);
     this.sky.position.copy(camera);
-    for (const s of this.sets) s.mesh.visible = !GFX.on && Math.hypot(s.x - camera.x, s.z - camera.z) < s.see + BLOCK * 0.7;
+    for (const s of this.sets) s.mesh.visible = (this.keep || !GFX.on) && Math.hypot(s.x - camera.x, s.z - camera.z) < s.see + BLOCK * 0.7;
   }
   dispose() {
     this.scene.remove(this.group);

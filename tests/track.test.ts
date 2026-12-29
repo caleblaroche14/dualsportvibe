@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { approach } from '../src/physics/math';
 import { buildDemo, scatter } from '../src/world/demoTrack';
 import { Terrain } from '../src/world/terrain';
-import { countersteer, rig } from './helpers';
+import { rig } from './helpers';
 
 const t = new Terrain();
 const demo = buildDemo(t);
@@ -14,7 +14,7 @@ function lap(bike: number, vmax: number, help = false) {
   if (help) Object.assign(b.assists, { brakes: true, throttle: true, air: 1, balance: true });
   const line = demo.line, N = line.length, s = demo.start;
   b.place(s.x, s.z, s.yaw);
-  let bars = 0, idx = line.findIndex((p) => p.x === s.x && p.z === s.z), done = 0, sec = 0, air = 0;
+  let idx = line.findIndex((p) => p.x === s.x && p.z === s.z), done = 0, sec = 0, air = 0;
   while (done < N && sec < 240 && !b.crashed) {
     sec += 1 / 120;
     for (let q = 0; q < 30; q++) {
@@ -44,15 +44,13 @@ function lap(bike: number, vmax: number, help = false) {
     i.standing = true;
     if (b.drive.rpm > 7500) b.drive.shift(1, b.wheels[1].omega);
     if (b.drive.rpm < 3000 && b.drive.gear > 1) b.drive.shift(-1, b.wheels[1].omega);
-    // Sport: the steer value so far is the lean this rider wants; getting it is down to the bars.
-    if (!help) i.steer = approach(bars, b.airborne ? 0 : countersteer(b, i.steer * 0.62), 20 / 120), bars = i.steer;
     b.step(1 / 120, i);
     air = Math.max(air, b.airTime);
   }
   return { crashed: b.crashed && `${b.crashed} at ${(done * 0.4).toFixed(0)} m`, done: done / N, air };
 }
 
-it.each([[0, 6], [0, 8], [1, 6], [1, 8]])('bike %i laps the demo track, countersteering by hand, at %i m/s', (bike, v) => {
+it.each([[0, 6], [0, 8], [1, 6], [1, 8]])('bike %i laps the demo track at %i m/s', (bike, v) => {
   const r = lap(bike, v);
   expect(r.crashed).toBe('');
   expect(r.done).toBeGreaterThanOrEqual(1);

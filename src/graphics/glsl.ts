@@ -1,13 +1,18 @@
+import { PAINTED_SKY } from './art';
+
 /** Shader pieces shared by everything Graphics V2 draws. */
 
 /** The sky, the haze and the clouds: one description, used by the dome, the fog, cloud shadows and water reflections, so they always agree. */
 export const AIR = `
   uniform vec3 gSun; uniform float gTime, gFlash, gWet; uniform sampler2D gNoise; uniform vec2 gMove;
   uniform vec4 gSkies; // cloud, darkness, fog, rain
+  uniform float gArt; // 1 in Graphics V3
   /** How far the cloud has closed over. */
   float gOver(){ return smoothstep(.12, 1., gSkies.x); }
+  ${PAINTED_SKY}
   /** Clear sky in a direction. */
   vec3 gAir(vec3 v){
+    if (gArt > .5) return gArtAir(v);
     float y = max(v.y, 0.), s = max(dot(v, gSun), 0.);
     vec3 c = mix(vec3(.50,.66,.86), vec3(.085,.22,.55), 1. - exp(-y*2.6));
     c = mix(c, vec3(.66,.74,.80), exp(-y*9.)*.85);
@@ -20,6 +25,7 @@ export const AIR = `
   vec2 gDrift(){ return gMove; }
   /** Clear sky, high streaks and lit clouds. */
   vec3 gSky(vec3 v){
+    if (gArt > .5 && gOver() < .01) return gArtSky(v);
     vec3 c = gAir(v); float y = max(v.y, 0.), s = max(dot(v, gSun), 0.);
     vec2 hi = v.xz/(y+.22), lo = v.xz/(y+.12)*1.15 + gDrift();
     float thin = smoothstep(.46,.80, texture2D(gNoise, hi*vec2(.075,.15) + gTime*.0004).g) * smoothstep(.10,.5,y)*.22;
@@ -35,6 +41,7 @@ export const AIR = `
       lit = mix(lit, grey, gOver());
       c = mix(c, mix(gAir(v), lit, smoothstep(.0,.26,y)), a*smoothstep(.01,.14,y)*.97);
     }
+    if (gArt > .5) c = mix(gArtSky(v), c, gOver());
     return mix(c, gAir(vec3(v.x, 0., v.z))*(1. + .25*y), smoothstep(0.,.8,gSkies.z)*(1. - .35*smoothstep(.2,1.,y)));
   }
   /** Sunlight left after the clouds overhead, at a spot on the ground. */

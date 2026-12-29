@@ -32,6 +32,15 @@ export function bakeNoise(gl: THREE.WebGLRenderer) {
   return rt;
 }
 
+/** Round, billowing lumps for V3's painted clouds. */
+export function bakePuffs(gl: THREE.WebGLRenderer) {
+  const rt = new THREE.WebGLRenderTarget(512, 512, { ...tiled, type: THREE.HalfFloatType, format: THREE.RGBAFormat });
+  paint(gl, rt, 0, `
+    float lumps(vec2 uv, float per, float seed){ vec2 p=uv*per, i=floor(p), f=p-i; float a=9.; for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y), r=h22(mod(i+g,per)+seed); a=min(a,length(g+.1+.8*r-f)); } return 1.-min(a,1.); }
+    void main(){ float v = lumps(vUv,5.,3.)*.50 + lumps(vUv,11.,19.)*.27 + lumps(vUv,23.,37.)*.15 + lumps(vUv,47.,71.)*.08; gl_FragColor = vec4(clamp((v-.30)*2.1,0.,1.),0.,0.,1.); }`);
+  return rt;
+}
+
 /** Tiling ground pictures drawn from scratch: r brightness, g b slope, a height. */
 export function bakeGround(gl: THREE.WebGLRenderer) {
   const S = PHONE ? 512 : 1024, rt = new THREE.WebGLArrayRenderTarget(S, S, LAYERS.length, { ...tiled, anisotropy: Math.min(8, gl.capabilities.getMaxAnisotropy()) });

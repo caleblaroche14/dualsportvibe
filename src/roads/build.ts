@@ -1,5 +1,6 @@
 import { clamp, smoothstep } from '../physics/math';
 import { makeNoise } from '../world/demoTrack';
+import { seeded, type RoadStyle } from './character';
 import { LAND, type Cover } from './cover';
 import { resample, type Dem } from './elevation';
 import type { Frame } from './geo';
@@ -22,6 +23,8 @@ export interface Road {
   junction: Uint8Array;
   /** Metres of road before this piece, so dashes carry on across pages. */
   from?: number;
+  legal?: string;
+  style?: RoadStyle;
 }
 
 interface Line { way: Way; x: number[]; z: number[]; s: number[]; h: number[]; node: number[]; box: Box; done: boolean }
@@ -36,6 +39,8 @@ export interface Ground {
   /** Water level where there is standing water, else NaN. */
   level: Float32Array;
   roads: Road[]; flows: Flow[];
+  /** Hollows that fill when it rains: see `Mire`. */
+  pools: Float32Array;
 }
 export const FAR_OFF = 99;
 
@@ -127,6 +132,7 @@ export class Region {
         sumW[k] += w8; sumH[k] += w8 * bestH[k];
         hold[k] = Math.max(hold[k], pull);
         if (d <= Math.max(w.half + 0.35, 1) && w.rank > top[k]) { top[k] = w.rank; surfaces[k] = w.surface; }
+        else if (w.shoulder && w.surface === TARMAC && !top[k] && surfaces[k] === 0 && d <= w.half + 0.35 + w.shoulder) surfaces[k] = w.shoulder > 0.9 ? GRAVEL : DIRT;
         best[k] = Infinity;
       }
     }
@@ -143,7 +149,59 @@ export class Region {
       }
     }
     settleJunctions(lines, this.uses, heights, hold, n, x0, z0);
-    return { x0, z0, n, heights, surfaces, gap, level, roads: this.pieces(lines, x0, z0, n), flows };
+    const pools: number[] = [];
+    for (const l of lines) if (l.way.mud && !l.way.bridge) this.muddy(l, x0, z0, n, heights, surfaces, top, pools, cover, cell);
+    return { x0, z0, n, heights, surfaces, gap, level, roads: this.pieces(lines, x0, z0, n), flows, pools: new Float32Array(pools) };
+  }
+
+  /**
+   * Most of a trail is firm. It goes soft in random stretches, more likely where it dips or runs level and water can't get
+   * away, and the lowest of those hold a mud hole that fills when it rains. The same whichever page is built first.
+   */
+  private muddy(l: Line, x0: number, z0: number, n: number, heights: Float32Array, surfaces: Uint8Array, top: Uint8Array, pools: number[], cover?: Cover, cell = 4) {
+    const w = l.way, end = l.s[l.s.length - 1], rnd = seeded(w.id), shift = rnd() * 1000, at = (s: number) => { let a = 0, b = l.s.length - 1; while (b - a > 1) { const c = (a + b) >> 1; if (l.s[c] <= s) a = c; else b = c; } return a; };
+    const h = (s: number) => { s = clamp(s, 0, end); const i = at(s), t = clamp((s - l.s[i]) / (l.s[i + 1] - l.s[i] || 1), 0, 1); return l.h[i] + (l.h[i + 1] - l.h[i]) * t; };
+    const dry = (k: number) => { if (!cover) return false; const land = cover.land[Math.min(cover.m - 1, (Math.floor(k / n) / cell) | 0) * cover.m + Math.min(cover.m - 1, ((k % n) / cell) | 0)]; return land === LAND.bare || land === LAND.none; };
+    /** Above 0 the ground is soft here. */
+    const soft = (s: number) => {
+      const dip = (h(s - 14) + h(s + 14)) / 2 - h(s), steep = Math.abs(h(s + 6) - h(s - 6)) / 12;
+      return SOFT(s / 46 + shift, shift) * 0.75 + clamp(dip * 0.9, -0.3, 0.55) - clamp((steep - 0.03) * 3.5, 0, 0.6) - (1 - w.mud) * 0.35 - 0.05;
+    };
+    const wetland = (k: number) => surfaces[k] === WATER || surfaces[k] === STREAM;
+    const damp = l.s.map(soft);
+    sweep(l.x, l.z, x0, z0, n, w.half + 0.3, (k, d, q, t) => {
+      if (top[k] !== w.rank || surfaces[k] !== w.surface || (dry(k) && !w.legal)) return;
+      const b = BUMPS[(((k / n) | 0) + z0 & 255) * 256 + ((k % n) + x0 & 255)];
+      if (damp[q] + (damp[q + 1] - damp[q]) * t + b * 0.22 - (d / w.half) * 0.05 > 0) surfaces[k] = SOFTS;
+    });
+    // ---- mud holes, in the softest places
+    for (let s = 12 + rnd() * 25; s < end - 12;) {
+      const r1 = rnd(), r2 = rnd(), r3 = rnd(), next = s + 26 + r3 * 40; let S = s;
+      for (let q = -10; q <= 10; q += 2) if (soft(s + q) > soft(S)) S = clamp(s + q, 10, end - 10);
+      s = next;
+      if (soft(S) < 0.06) continue;
+      let hl = 3 + r1 * 6 * (0.5 + w.mud / 2);
+      const fall = (H: number) => { let lo = Infinity, hi = -Infinity; for (let q = -H; q <= H; q += 1) { const v = h(S + q); lo = Math.min(lo, v); hi = Math.max(hi, v); } return [lo, hi - lo]; };
+      while (hl > 2.4 && fall(hl)[1] > 0.34) hl *= 0.8;
+      const [lip, drop] = fall(hl);
+      if (drop > 0.34 || l.node.some((id, i) => id && (this.uses.get(id) ?? 0) >= 3 && Math.abs(l.s[i] - S) < hl + 7)) continue;
+      const wide = w.half + 0.2 + r2 * 0.7, depth = Math.min(0.48, 0.14 + hl * 0.045) * (0.8 + r2 * 0.35), i = at(S), a = at(S - hl), b = at(S + hl) + 1, cx = l.x[i], cz = l.z[i], L = Math.hypot(l.x[b] - l.x[a], l.z[b] - l.z[a]) || 1, dx = (l.x[b] - l.x[a]) / L, dz = (l.z[b] - l.z[a]) / L;
+      if (cx < x0 - 12 || cz < z0 - 12 || cx > x0 + n + 12 || cz > z0 + n + 12) continue;
+      let blocked = false; const cut: [number, number, number][] = [];
+      for (let j = Math.max(0, Math.floor(cz - z0 - hl - 2)); j <= Math.min(n - 1, cz - z0 + hl + 2); j++) for (let u = Math.max(0, Math.floor(cx - x0 - hl - 2)); u <= Math.min(n - 1, cx - x0 + hl + 2); u++) {
+        const px = u + x0 - cx, pz = j + z0 - cz, e = Math.hypot((px * dx + pz * dz) / hl, (pz * dx - px * dz) / wide), k = j * n + u;
+        if (e >= 1.35) continue;
+        if (wetland(k) || top[k] > w.rank || (dry(k) && !w.legal)) { blocked = true; break; }
+        cut.push([k, e, 0]);
+      }
+      if (blocked || !cut.length) continue;
+      for (const [k, e] of cut) {
+        // Down to a flat bottom inside, up to at least the lip round the edge, so it can hold water.
+        if (e < 1) heights[k] = Math.min(heights[k], lip - depth * smoothstep(1, 0.35, e)); else heights[k] = Math.max(heights[k], lip + 0.02 * (1.35 - e));
+        surfaces[k] = e < 1.02 ? MUD : surfaces[k] === 0 ? 0 : SOFTS;
+      }
+      pools.push(cx, cz, dx, dz, hl, wide, lip, depth);
+    }
   }
 
   /** The bits of road inside a square, plus a little over. */
@@ -156,8 +214,8 @@ export class Region {
         while (i < m && inside(i)) i++;
         const b = Math.min(m - 1, i), line = new Float32Array((b - a + 1) * 2), junction = new Uint8Array(b - a + 1);
         for (let q = a; q <= b; q++) { line[(q - a) * 2] = l.x[q]; line[(q - a) * 2 + 1] = l.z[q]; if (joints.some((s) => Math.abs(l.s[q] - s) < 8)) junction[q - a] = 1; }
-        const { name, rank, half, surface, oneway } = l.way;
-        if (b > a) out.push({ name, rank, half, surface, oneway, line, junction, from: l.s[a] });
+        const { name, rank, half, surface, oneway, legal, style } = l.way;
+        if (b > a) out.push({ name, rank, half, surface, oneway, line, junction, from: l.s[a], legal, style });
       }
     }
     return out;
@@ -183,6 +241,8 @@ export class Region {
     for (const a of this.areas) if (a.kind === kind && meets(a.box, box)) fill(a.seg, x0 + cell / 2, z0 + cell / 2, m, cell, out, value);
   }
 }
+
+const MUD = 7, SOFTS = 8, SOFT = makeNoise(11);
 
 /** Gentle unevenness, repeating every 256 m. */
 const BUMPS = (() => {

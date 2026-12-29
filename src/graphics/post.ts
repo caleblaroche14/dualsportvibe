@@ -53,24 +53,25 @@ export class Post {
       for (int i = 0; i < 28; i++) { vec2 q = clamp(p, 0., 1.); if (texture2D(depth, q).r >= 1.) { vec2 a = (q-sun)*vec2(1.6,1.); s += min(texture2D(color, q).rgb, vec3(3.))*w*exp(-dot(a,a)*5.); } t += w; w *= .955; p += d; }
       gl_FragColor = vec4(s/t, 1.); }`, { color: { value: null }, depth: { value: null }, sun: { value: new THREE.Vector2() } });
   private toSun = new THREE.Vector3();
-  private endMat = pass(`varying vec2 vUv; uniform sampler2D color, depth, ao, glow, rays; uniform vec2 aoPx, clip; uniform float aoOn, glowOn, raysOn; ${LINEAR}
+  private endMat = pass(`varying vec2 vUv; uniform sampler2D color, depth, ao, glow, rays; uniform vec2 aoPx, clip; uniform float aoOn, glowOn, raysOn, art; ${LINEAR}
     void main(){
       vec3 c = texture2D(color, vUv).rgb;
       if (aoOn > 0.) { // half-size shading, matched back up to edges by depth
         float z = far(texture2D(depth, vUv).r), s = 0., t = 0.;
         for (int i = 0; i < 4; i++) { vec2 q = texture2D(ao, vUv + (vec2(i&1, i>>1)-.5)*aoPx).rg; float w = 1./(.001 + abs(q.g-z)/z); s += q.r*w; t += w; }
-        float k = mix(1., s/t, aoOn); c *= mix(k, 1., clamp(dot(c, vec3(.2,.3,.1)) - .5, 0., .6));
+        float k = mix(1., s/t, aoOn); c *= mix(art > .5 ? mix(vec3(.34,.38,.62), vec3(1.), k) : vec3(k), vec3(1.), clamp(dot(c, vec3(.2,.3,.1)) - .5, 0., .6));
       }
       c += texture2D(glow, vUv).rgb*glowOn;
       if (raysOn > 0.) c += texture2D(rays, vUv).rgb*vec3(1.,.84,.60)*raysOn;
       float g = dot(c, vec3(.2126,.7152,.0722)); c = max(mix(vec3(g), c, 1.08), 0.);
       c *= mix(vec3(.93,.98,1.08), vec3(1.03,1.,.95), smoothstep(.02,.7,g)); // cool shade, warm light
-      vec2 e = vUv-.5; c *= 1. - .38*dot(e,e);
+      if (art > .5) { float l = dot(c, vec3(.2126,.7152,.0722)); c = max(mix(vec3(l), c, 1.10), 0.)*mix(vec3(.94,.97,1.13), vec3(1.05,1.01,.93), smoothstep(.05,.8,l)); }
+      vec2 e = vUv-.5; c *= 1. - (art > .5 ? .16 : .38)*dot(e,e);
       gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       gl_FragColor.rgb += (fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))))-.5)/255.; // no bands in the sky
-    }`, { color: { value: null }, depth: { value: null }, ao: { value: null }, glow: { value: null }, aoPx: { value: new THREE.Vector2() }, clip: G.gClip, aoOn: { value: 0 }, glowOn: { value: 0 }, rays: { value: null }, raysOn: { value: 0 } });
+    }`, { color: { value: null }, depth: { value: null }, ao: { value: null }, glow: { value: null }, aoPx: { value: new THREE.Vector2() }, clip: G.gClip, aoOn: { value: 0 }, glowOn: { value: 0 }, rays: { value: null }, raysOn: { value: 0 }, art: G.gArt });
 
   constructor(private gl: THREE.WebGLRenderer) {}
 
@@ -125,7 +126,7 @@ export class Post {
     }
     end.rays.value = this.rays.texture; end.raysOn.value = shafts;
     end.color.value = now.texture; end.depth.value = now.depthTexture; end.ao.value = this.ao[1].texture; end.glow.value = this.glow[0].texture;
-    end.aoOn.value = n ? 0.55 + 0.45 * GFX.dials.ao : 0; end.glowOn.value = GFX.dials.glow * 0.22;
+    end.aoOn.value = n ? 0.55 + 0.45 * GFX.dials.ao : 0; end.glowOn.value = GFX.dials.glow * (GFX.art ? 0.3 : 0.22);
     this.draw(this.endMat, null);
     gl.autoClear = auto; gl.shadowMap.autoUpdate = true;
     if (this.frames.length > 1) { G.gLastColor.value = now.texture; G.gLastDepth.value = now.depthTexture; G.gLastVP.value.copy(this.vp); this.turn = 1 - this.turn; }

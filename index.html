@@ -11,8 +11,9 @@
     <canvas id="view"></canvas>
     <div id="hud" hidden>
       <div id="status"></div>
-      <div id="quick"><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-swap"><span id="hud-mode"></span> <kbd>H</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
+      <div id="quick"><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-swap"><span id="hud-mode"></span> <kbd>H</kbd></button><button type="button" id="hud-hill" hidden><span>New hill</span> <kbd>Enter</kbd></button><button type="button" id="hud-garage">Garage <kbd>I</kbd></button><button type="button" id="hud-race" hidden>Daily race <kbd>O</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
       <canvas id="minimap" role="button" title="Open the map (K)" aria-label="Mini map. Click or press K for the full map"></canvas>
+      <div id="race" hidden><div class="clock"><time></time><span class="gap"></span></div><p></p><ol></ol></div>
       <canvas id="body-gauge"></canvas>
       <canvas id="dash"></canvas>
       <pre id="telemetry" hidden></pre>
@@ -27,6 +28,8 @@
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
     </div>
     <aside id="editor" hidden></aside>
+    <aside id="builder" hidden aria-label="Hill builder"></aside>
+    <aside id="garage" hidden aria-label="Garage"></aside>
     <main id="menu"></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
