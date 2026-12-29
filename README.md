@@ -38,6 +38,7 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/world/grass.ts`, `birds.ts` | Undergrowth that follows the rider, and the flocks overhead |
 | `src/graphics/` | Graphics V2, next to V1's original look. J or the menu swaps them live. V2 only adds to materials while it's on (`enhance` and `twoLooks` in `materials.ts`), so V1's shaders stay as they were. `settings.ts` holds the sliders and what each level means, `weather.ts` how the weather changes (`WEATHER.now`, with `gSkies` and `gWet` in the shaders), `rain.ts` the drops, splashes and lightning, `glsl.ts` the sky, clouds and haze everything shares, `bake.ts` the ground textures (drawn on the graphics card at start), `post.ts` contact shading, glow and the last frame that water mirrors, `water.ts` V2's water, `world.ts` ties it together |
 | `src/audio/space.ts` | Where every sound is around your head (`Ears` is the camera, `Spot` is one placed sound), for headphones or speakers |
+| `src/audio/bodyAudio.ts` | The rider's body in a crash: slams, helmet knocks, breaking bones, popping joints and sliding, from what `InjuryLog` says happened |
 | `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
 | `src/world/water.ts` | Moving water for streams and the lake |
 | `src/garage/setup.ts`, `src/ui/garage.ts` | Every part, piece of gear and colour, and the screen that picks them. I or the menu opens it |
@@ -112,6 +113,9 @@ suspension strokes, two wheel spins, the crank and a moving rider mass.
 - The old automatic countersteering is still there as the `balance` assist (off by default, tuned by `STEER`).
 - Wheel spin and crank momentum are traded with the chassis, so gas in the air lifts the
   nose and rear brake drops it.
+- The brake (S, LT, or Brake on a phone) works both wheels. Space, A or Skid locks just the rear, for sliding the back out.
+- A tyre dragged slower than the ground digs into dirt (`DIG` in `motorcycle.ts`), so first gear holds the bike back on hills
+  too steep for plain grip. The rider's hips go back on a steep descent by themselves.
 - Tyres share one grip budget between driving, braking and cornering.
 
 Frame: x forward, y up, z right. SI units throughout.
@@ -151,6 +155,6 @@ Map data is © OpenStreetMap contributors (ODbL), and that credit has to stay vi
 
 - `src/physics/ragdoll.ts`: the thrown rider, 13 bodies and 12 joints with human ranges of motion, stepped with the bike. It
   hits the ground, trees and the bike, and pushes back on the bike. Starts from the riding pose (`seat.ts`) and speed.
-- `src/physics/injuries.ts`: injuries from measured contact force, joint bending, head acceleration and slide energy. The neck uses the crash-test neck injury number (push or pull plus bending). Each injury has a level and the weeks before you could ride.
+- `src/physics/injuries.ts`: injuries from measured contact force, joint bending, head acceleration and slide energy. The neck uses the crash-test neck injury number (push or pull plus bending). Each injury has a level and the weeks before you could ride. A head hit hard enough to knock the rider out (`out`), or injuries they wouldn't survive (`dead`), black out the screen until you restart.
   Limits are tables at the top, rounded from impact research. A game estimate, not medical advice.
 - `src/ui/injuryPanel.ts`: the body diagram and list.

@@ -5,6 +5,8 @@ import type { Car } from '../traffic/traffic';
 import { TrafficAudio } from './trafficAudio';
 import { engineVoice, type EngineVoice } from './engineNode';
 import { RiderAudio } from './riderAudio';
+import { BodyAudio } from './bodyAudio';
+import type { InjuryLog } from '../physics/injuries';
 import type { Peer } from '../net/group';
 import { Vector3 } from 'three';
 import type { Pose } from '../render/pose';
@@ -31,6 +33,7 @@ export class BikeAudio {
   private nature?: NatureAudio;
   private traffic?: TrafficAudio;
   private riders?: RiderAudio;
+  private body?: BodyAudio;
   private lastThud = 0;
   private spec?: BikeSpec;
   muted = false;
@@ -69,7 +72,7 @@ export class BikeAudio {
     const df = loop('bandpass', 900, 0.7, this.own.front.input, 0.96), dr = loop('bandpass', 900, 0.7, this.own.rear.input);
     this.dirt = [df[0], dr[0]]; this.dirtF = [df[1], dr[1]];
     const trees = ctx.createChannelMerger(2), late = ctx.createDelay(0.1); late.delayTime.value = 0.037; const woods = ctx.createGain(); woods.connect(trees, 0, 0); woods.connect(late).connect(trees, 0, 1); trees.connect(this.master);
-    this.nature = new NatureAudio(ctx, this.ears, this.master, this.noise, woods); this.nature.own = this.own.rear.input; this.traffic = new TrafficAudio(ctx, this.ears, this.master, this.noise); this.riders = new RiderAudio(ctx, this.ears, this.master);
+    this.nature = new NatureAudio(ctx, this.ears, this.master, this.noise, woods); this.nature.own = this.own.rear.input; this.traffic = new TrafficAudio(ctx, this.ears, this.master, this.noise); this.riders = new RiderAudio(ctx, this.ears, this.master); this.body = new BodyAudio(ctx, this.ears, this.master, this.noise);
 
     try {
       this.engine = await engineVoice(ctx, spec.sound);
@@ -121,6 +124,8 @@ export class BikeAudio {
   cars(list: Car[] | undefined, paused: boolean, wet: number) { this.traffic?.update(list, paused, wet); }
   /** Other riders' engines. */
   others(peers: Iterable<Peer>, paused: boolean) { this.riders?.update(peers, paused); }
+  /** Your own body hitting things, sliding and breaking. */
+  fall(log: InjuryLog | undefined, at: Vector3, dt: number, paused: boolean) { this.body?.update(log, at, dt, paused); }
   /** A place for one short sound, gone `long` seconds later. */
   private once(at: Vector3, long: number) { const s = new Spot(this.ctx!, this.ears, this.master!); s.move(at.x, at.y, at.z); setTimeout(() => s.drop(), long * 1000 + 300); return s.input; }
   /** Metal and glass. */

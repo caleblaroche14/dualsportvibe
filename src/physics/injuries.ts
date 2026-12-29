@@ -53,7 +53,19 @@ export const partName = (r: Region) => `${/[LR]$/.test(r) ? (r.endsWith('L') ? '
 /** The six areas doctors score a badly hurt person by. */
 const AREA = (r: Region) => (/^(head|neck)/.test(r) ? 'head' : r === 'jaw' ? 'face' : /^(ribs|back)/.test(r) ? 'chest' : /^(belly|spine)/.test(r) ? 'belly' : 'limbs');
 
-class Peak { now = 0; frame = 0; max = 0 }
+/** What the rider hit. */
+export type Struck = 'dirt' | 'road' | 'wood' | 'metal';
+/** One blow, at its hardest (N), and where in the world. */
+export interface Knock { region: Region; force: number; on: Struck; x: number; y: number; z: number }
+/** Something giving way, for the sound of it. `at`: where that part was last hit. */
+export interface Breaking { region: Region; level: number; kind: 'bone' | 'pop'; at?: { x: number; y: number; z: number } }
+const BONE = /broken|crack|shatter|snapped|crushed|chipped/i, POP = /dislocated|ligament|slipped|rotator/i;
+
+class Peak {
+  now = 0; frame = 0; max = 0;
+  /** For the sound: the top of the blow going on now, whether it's been told, and when. */
+  top = 0; told = false; since = 1; on: Struck = 'dirt'; most = 0; x = 0; y = 0; z = 0;
+}
 
 export class InjuryLog {
   /** Head injury criterion so far, and the hardest hit in g. */
@@ -65,6 +77,11 @@ export class InjuryLog {
   version = 0;
   /** Hardest contact since the sound last asked (N). */
   thump = 0;
+  /** Whether the last thing slid along was hard. */
+  hard = false;
+  private knocks: Knock[] = [];
+  private heard = new Set<string>();
+  private rub = 0;
   private hits = new Map<Region, Peak>();
   private bends = new Map<Region, Peak>();
   private nij = new Peak();
@@ -83,9 +100,9 @@ export class InjuryLog {
     if (p.now > p.max * 1.02) { p.max = p.now; this.dirty = true; }
   }
   /** Contact force this substep. Parts can have several contacts; they add up. */
-  hit(r: Region, f: number, _h: number) {
+  hit(r: Region, f: number, on: Struck, x: number, y: number, z: number) {
     let p = this.hits.get(r); if (!p) this.hits.set(r, (p = new Peak()));
-    p.frame += f; if (f > 60) this.touched = 0;
+    p.frame += f; if (f > p.most) { p.most = f; p.on = on; p.x = x; p.y = y; p.z = z; } if (f > 60) this.touched = 0;
   }
   joint(r: Region, moment: number, h: number) {
     this.feel(this.bends, r, moment, h, 0.006);
@@ -98,7 +115,7 @@ export class InjuryLog {
   }
   get neckLoad() { return this.nij.max; }
   scrape(r: Region, joules: number, rough: number) {
-    if (joules > 0) { this.scrapes.set(r, (this.scrapes.get(r) ?? 0) + joules * rough); this.dirty = true; }
+    if (joules > 0) { this.rub += joules; this.hard = rough === 1; this.scrapes.set(r, (this.scrapes.get(r) ?? 0) + joules * rough); this.dirty = true; }
   }
   head(g: number, h: number) {
     this.gNow += (g - this.gNow) * Math.min(1, h / 0.002);
@@ -114,8 +131,13 @@ export class InjuryLog {
   /** Close the substep. */
   track(time: number, chest: { v: { x: number; z: number } }, done: boolean) {
     const h = time - this.time; this.time = time; this.done = done;
-    for (const p of this.hits.values()) {
-      p.now += (p.frame - p.now) * Math.min(1, h / 0.004); p.frame = 0;
+    for (const [r, p] of this.hits) {
+      p.now += (p.frame - p.now) * Math.min(1, h / 0.004); p.frame = p.most = 0;
+      // A blow is told once, as it passes its hardest, and not again until it has let go.
+      p.since += h;
+      if (p.now > p.top) p.top = p.now;
+      else if (!p.told && p.top > 700 && p.now < p.top * 0.88 && p.since > 0.09) { p.told = true; p.since = 0; if (this.knocks.length < 40) this.knocks.push({ region: r, force: p.top, on: p.on, x: p.x, y: p.y, z: p.z }); }
+      if (p.now < p.top * 0.3) { p.top = p.now; p.told = false; }
       if (p.now > this.thump) this.thump = p.now;
       if (p.now > p.max * 1.02) { p.max = p.now; this.dirty = true; }
     }
@@ -143,6 +165,20 @@ export class InjuryLog {
     if (list.length !== this.cache.length || list.some((x, i) => x.name !== this.cache[i].name)) { this.version++; this.cache = list; }
     return this.cache;
   }
+  /** Blows since last asked. */
+  takeKnocks() { const k = this.knocks; this.knocks = []; return k; }
+  /** Energy rubbed off along the ground since last asked (J). */
+  takeRub() { const j = this.rub; this.rub = 0; return j; }
+  /** Bones and joints that have gone since last asked, each told once. */
+  takeBreaks(): Breaking[] {
+    const out: Breaking[] = [];
+    for (const i of this.injuries) {
+      const kind = i.rash ? undefined : POP.test(i.name) ? 'pop' : BONE.test(i.name) ? 'bone' : undefined;
+      if (!kind || this.heard.has(i.name)) continue;
+      this.heard.add(i.name); const p = this.hits.get(i.region); out.push({ region: i.region, level: i.level, kind, at: p?.max ? { x: p.x, y: p.y, z: p.z } : undefined });
+    }
+    return out;
+  }
   /** Worst level per region. */
   levels(): Map<Region, number> {
     const m = new Map<Region, number>();
@@ -153,9 +189,10 @@ export class InjuryLog {
   get score() { const m = new Map<string, number>(); for (const [r, l] of this.levels()) m.set(AREA(r), Math.max(m.get(AREA(r)) ?? 0, l)); return [...m.values()].sort((a, b) => b - a).slice(0, 3).reduce((s, l) => s + l * l, 0); }
   /** How long before you could ride again. */
   get weeks() { return this.injuries.reduce((w, i) => Math.max(w, i.weeks), 0); }
+  get dead() { return this.score >= 50 || this.injuries.some((i) => i.level > 4); }
   get verdict() {
     const s = this.score, w = this.weeks, back = w < 2 ? 'Sore for a few days' : w < 9 ? `Off the bike for ${w} weeks` : w < 50 ? `Off the bike for ${Math.round(w / 4.3)} months` : 'Life-changing injuries';
-    return s === 0 ? 'Walked away' : s >= 50 || this.injuries.some((i) => i.level > 4) ? 'Not survivable' : s > 24 ? 'Intensive care' : s > 8 && w < 50 ? `Hospital. ${back}` : back;
+    return s === 0 ? 'Walked away' : this.dead ? 'Not survivable' : s > 24 ? 'Intensive care' : s > 8 && w < 50 ? `Hospital. ${back}` : back;
   }
   max(r: Region) { return this.hits.get(r)?.max ?? 0; }
 }

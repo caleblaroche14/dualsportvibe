@@ -8,7 +8,7 @@ import { seat } from './seat';
 import { Drivetrain } from './drivetrain';
 import { stepTyre, type TyreResult, type TyreState } from './tyre';
 import { SPORT, RiderBrain, type Assists, type RiderInput } from './rider';
-import { approach, clamp } from './math';
+import { approach, clamp, smoothstep } from './math';
 
 const G = 9.81;
 const AIR = 1.2;
@@ -34,6 +34,8 @@ export class Wheel {
   fy = 0;
   mu = 0.9;
   peakSlipX = 0.17;
+  /** 0..1, soil heaped up in front of a dragged tyre. */
+  heap = 0;
   surface: Surface = SURFACES[0];
   /** How far it has sunk into soft ground, and how deep the water is there (m). */
   sink = 0; water = 0;
@@ -302,10 +304,11 @@ export class Motorcycle {
         w.vy = vc.dot(sdir);
         press(w, world, surf, load, w.omega * rEff, dt);
         const o = stepTyre(w.tyre, dt, surf, w.mu, load, w.vx, w.vy, w.omega * rEff, camber, this.tyreOut);
+        o.fx -= dig(w, surf, load, w.omega * rEff, dt);
         w.rho = o.rho; w.slipX = o.slipX; w.fx = o.fx; w.fy = o.fy;
         force.copy(N).multiplyScalar(load).addScaledVector(fdir, o.fx).addScaledVector(sdir, o.fy);
       } else {
-        stepTyre(w.tyre, dt, w.surface, 1, 0, 0, 0, 0, 0, this.tyreOut); w.sink = approach(w.sink, 0, dt * 0.8); w.water = 0;
+        stepTyre(w.tyre, dt, w.surface, 1, 0, 0, 0, 0, 0, this.tyreOut); w.heap = 0; w.sink = approach(w.sink, 0, dt * 0.8); w.water = 0;
         w.rho = w.slipX = w.fx = w.fy = w.vx = w.vy = 0;
       }
       w.load = load;
@@ -596,6 +599,23 @@ export class Motorcycle {
   }
 }
 
+/**
+ * Soil a dragged knobby shoves along: a wedge that holds like extra grip (share of load), and the weight of earth thrown
+ * forward (kg per m of travel). It takes `pile` m of dragging to heap up, so a tyre skipping over bumps never feels it.
+ */
+export const DIG = { wedge: 0.3, earth: 6, pile: 0.8 };
+/**
+ * A wheel turning slower than the ground goes by doesn't skate on dirt, it digs. That is why a locked wheel stops shorter
+ * than one on ABS on gravel, and why first gear holds a bike back on a hill too steep for plain friction. Nothing on tarmac.
+ */
+function dig(w: Wheel, surf: Surface, load: number, wheel: number, dt: number) {
+  const v = w.vx, speed = Math.abs(v), soft = surf.loose < 0.1 ? 0 : Math.min(1, 0.5 + surf.loose);
+  const skid = speed < 0.5 || !soft ? 0 : smoothstep(0.08, 0.35, 1 - (wheel * Math.sign(v)) / speed) * clamp(1 - (wheel * Math.sign(v)) / speed, 0, 1);
+  w.heap = approach(w.heap, skid > 0 ? 1 : 0, (dt * Math.max(speed, 1) * (skid > 0 ? Math.min(1, skid * 3) : 2)) / DIG.pile);
+  if (!skid) return 0;
+  const drag = smoothstep(0.08, 0.35, 1 - (wheel * Math.sign(v)) / speed) * DIG.wedge * load + DIG.earth * speed * speed * skid * Math.min(1, load / 700);
+  return Math.sign(v) * Math.min(1.1 * load, soft * w.heap * drag);
+}
 /** Digressive damping: firm at chassis speeds, blows off on sharp hits. */
 const softKnee = (v: number) => {
   const a = Math.abs(v), knee = 1.2;

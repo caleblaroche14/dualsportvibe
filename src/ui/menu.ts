@@ -32,15 +32,15 @@ const RIDES: [string, [Start, string, string][]][] = [
 const K = (...rows: [string, string][]) => rows;
 /** The keys, by what they're for. */
 const keys = (m: Mode): [string, [string, string][]][] => [
-  ['Riding', K(['Gas', 'W'], m === 'v3' ? ['Brakes, hold to back up', 'S'] : ['Front brake', 'S'], ['Rear brake', 'Space'], [m === 'v3' ? 'Steer' : 'Turn the bars', 'A D'], ['Half gas or brake', 'F'])],
+  ['Riding', K(['Gas', 'W'], m === 'v3' ? ['Brake, both wheels. Hold to back up', 'S'] : ['Front brake', 'S'], [m === 'v3' ? 'Skid the back wheel' : 'Rear brake', 'Space'], [m === 'v3' ? 'Steer' : 'Turn the bars', 'A D'], ['Half gas or brake', 'F'])],
   ['Your body', K(['Lean: tap for a step, hold for all', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'], ['Stand, sit', 'Z'], ['Crouch, release to pop', 'C'], ...(m === 'v3' ? K(['Backflip off a big jump', 'W + ↓']) : []))],
   ['Gears and engine', K(['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Start the engine', 'X'], ['Auto shift', 'T'])],
   ['Getting around', K(['Back to the road, or restart a timed run', 'R'], ['Pick up the bike here', 'Y'], ['Back to the start', 'Backspace'], ['Full map', 'K'], ['Summit Drop start, on the mountain', 'O'], ['New random hill, or edit your own', 'Enter'], ['Ride a hill down, or back up', '1'])],
   ['Bike and view', K(['Change camera', 'V'], ['Garage', 'I'], ['Swap bike', 'B'], ['Swap physics', 'H'], ['Swap graphics', 'J'], ['Mute', 'M'], ['mph, km/h', 'U'])],
   ['Tools', K(['Menu', 'Esc'], ['Edit the ground or the hill', 'Tab'], ['Tuning panel', 'G'], ['Telemetry', 'L'])],
 ];
-const PAD: [string, [string, string][]][] = [['Controller', K(['Gas, front brake', 'RT LT'], ['Rear brake', 'A'], ['Steer', 'Left stick'], ['Move your weight', 'Right stick'], ['Shift up, down', 'B X'], ['Clutch', 'LB'], ['Crouch, release to pop', 'RB'], ['Back to the road, or restart a run', 'Y'], ['Back to the start', 'View'], ['Change camera', 'Right stick click'], ['Menu', 'Menu'])]];
-const TOUCH: [string, [string, string][]][] = [['Touch', K(['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Lock the rear brake', 'Skid'], ['Crouch, let go to hop', 'Hop'], ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'])]];
+const PAD: [string, [string, string][]][] = [['Controller', K(['Gas, brake', 'RT LT'], ['Skid the back wheel', 'A'], ['Steer', 'Left stick'], ['Move your weight', 'Right stick'], ['Shift up, down', 'B X'], ['Clutch', 'LB'], ['Crouch, release to pop', 'RB'], ['Back to the road, or restart a run', 'Y'], ['Back to the start', 'View'], ['Change camera', 'Right stick click'], ['Menu', 'Menu'])]];
+const TOUCH: [string, [string, string][]][] = [['Touch', K(['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Skid the back wheel', 'Skid'], ['Crouch, let go to hop', 'Hop'], ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'])]];
 const cap = (k: string) => (/^(← \+ →|W \+ ↓|.* stick.*)$/.test(k) ? [k] : k.split(' ')).map((x) => `<kbd>${x}</kbd>`).join(' ');
 const keyList = (list: [string, [string, string][]][], plain = false) => `<div class="keys">${list.map(([h, rows]) => `<section><h3>${h}</h3>${rows.map(([a, k]) => `<div><span>${a}</span><span>${plain ? k : cap(k)}</span></div>`).join('')}</section>`).join('')}</div>`;
 

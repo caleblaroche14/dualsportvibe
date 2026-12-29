@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp } from './math';
-import { InjuryLog, type Region } from './injuries';
+import { InjuryLog, type Region, type Struck } from './injuries';
 import { boxHit, type World } from './world';
 
 /**
@@ -292,17 +292,17 @@ export class Ragdoll {
         // Loose ground gives, tarmac doesn't.
         const give = s.loose < 0.1 ? 1 : 1 / (1 + (o.k * (0.5 + s.loose)) / 220000);
         const v = _v.copy(r).cross(b.w).negate().add(b.v);
-        const slid = this.push(o, b, r, n, v, depth, give, 0.32 + 0.3 * s.mu, h);
+        const slid = this.push(o, b, r, n, v, depth, give, 0.32 + 0.3 * s.mu, h, s.loose < 0.1 ? 'road' : 'dirt');
         this.log.scrape(o.region, slid, s.loose < 0.1 ? 1 : s.name === 'Gravel' ? 0.8 : s.name === 'Grass' ? 0.12 : 0.35);
       }
       if (trees) for (const t of trees) {
         const dx = p.x - t.x, dz = p.z - t.z, d = Math.hypot(dx, dz);
         if (d >= t.r + o.r || d < 1e-4 || p.y > world.heightAt(t.x, t.z) + t.h) continue;
-        this.push(o, b, r, _n.set(dx / d, 0, dz / d), _v.copy(r).cross(b.w).negate().add(b.v), Math.min(0.12, t.r + o.r - d), 1, 0.5, h);
+        this.push(o, b, r, _n.set(dx / d, 0, dz / d), _v.copy(r).cross(b.w).negate().add(b.v), Math.min(0.12, t.r + o.r - d), 1, 0.5, h, 'wood');
       }
       if (cars) for (const m of cars) if (boxHit(m, p.x, p.y, p.z, o.r, _hit)) {
         const v = _v.copy(r).cross(b.w).negate().add(b.v); v.x -= m.vx; v.z -= m.vz;
-        this.push(o, b, r, _n.set(_hit[0], _hit[1], _hit[2]), v, Math.min(0.12, _hit[3]), 0.5, 0.4, h); // panels give a little
+        this.push(o, b, r, _n.set(_hit[0], _hit[1], _hit[2]), v, Math.min(0.12, _hit[3]), 0.5, 0.4, h, 'metal'); // panels give a little
       }
       if (hull) this.hitBike(o, b, r, p, hull, h);
     }
@@ -318,13 +318,13 @@ export class Ragdoll {
   }
 
   /** Spring, damper and friction at one contact. Returns the energy scrubbed off (J). */
-  private push(o: Ball, b: Body, r: Vector3, n: Vector3, v: Vector3, depth: number, give: number, mu: number, h: number, hull?: Hull) {
+  private push(o: Ball, b: Body, r: Vector3, n: Vector3, v: Vector3, depth: number, give: number, mu: number, h: number, on: Struck, hull?: Hull) {
     const vn = v.dot(n), fn = Math.max(0, o.k * give * depth - o.c * Math.sqrt(give) * Math.min(1, depth / PAD) * vn); // padding and flesh only push back once they're squashed
     if (!fn) return 0;
     const vt = v.addScaledVector(n, -vn), s = vt.length(), ft = Math.min(mu * fn, (0.45 * o.mEff * s) / h);
     const f = _f.copy(n).multiplyScalar(fn); if (s > 1e-4) f.addScaledVector(vt, -ft / s);
     b.f.add(f); b.t.add(_c.copy(r).cross(f));
-    this.log.hit(o.region, fn, h);
+    this.log.hit(o.region, fn, on, b.x.x + r.x, b.x.y + r.y, b.x.z + r.z);
     if (hull) hull.addForce(_a.copy(f).negate(), _b.copy(b.x).add(r));
     return ft * s * h;
   }
@@ -345,7 +345,7 @@ export class Ragdoll {
         continue;
       }
       const v = _v.copy(r).cross(b.w).negate().add(b.v).sub(hull.pointVel(p, _hp));
-      this.push(o, b, r, n, v, Math.min(0.12, c.r + o.r - d), c.soft ? 0.12 : 0.7, 0.35, h, hull);
+      this.push(o, b, r, n, v, Math.min(0.12, c.r + o.r - d), c.soft ? 0.12 : 0.7, 0.35, h, c.soft ? 'dirt' : 'metal', hull);
     }
     if (!touching) o.clear = true;
   }

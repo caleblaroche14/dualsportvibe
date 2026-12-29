@@ -1,6 +1,7 @@
 import { PHONE } from '../phone';
 import type { Motorcycle } from '../physics/motorcycle';
 import type { RiderInput } from '../physics/rider';
+import { BlendBike } from '../v3/bike';
 import { InjuryPanel } from './injuryPanel';
 import { clamp } from '../physics/math';
 
@@ -96,7 +97,7 @@ export class Hud {
     g.fillText(b.drive.gear === 0 ? 'N' : `${b.drive.gear}`, 250, 146);
     g.font = `600 17px ${FACE}`; g.fillStyle = INK; g.fillText(b.drive.running ? 'gear' : 'stalled, X', 250, 168);
     // controls, left edge
-    bar(g, 18, 84, 88, i.throttle, HOT, 'T'); bar(g, 40, 84, 88, i.frontBrake, RED, 'F'); bar(g, 62, 84, 88, i.rearBrake, RED, 'R'); 
+    bar(g, 18, 84, 88, i.throttle, HOT, 'T'); bar(g, 40, 84, 88, i.frontBrake, RED, 'F'); bar(g, 62, 84, 88, b instanceof BlendBike ? Math.max(i.frontBrake, i.rearBrake) : i.rearBrake, RED, 'R'); // main physics works both wheels off the one brake
     if (i.clutch > 0.02) bar(g, 84, 84, 88, i.clutch, INK, 'C');
   }
 

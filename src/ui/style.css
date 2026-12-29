@@ -16,6 +16,8 @@ button.primary { background: var(--hot); border: 0; color: var(--black); font-we
 button.primary:hover { background: #ffbf5c; } button.primary:focus-visible { outline: 0; background: var(--ink); }
 kbd { font: 600 0.85em var(--face); display: inline-block; min-width: 1.7em; text-align: center; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 2px; background: rgb(0 0 0 / 0.3); }
 
+/* Knocked out or dead: lights off at once, back on as you get up. */
+#blackout { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.5s ease-out; } #blackout.on { opacity: 1; transition-duration: 0.1s; }
 #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px rgb(0 0 0 / 0.55); }
 #status { position: absolute; top: 18px; left: 22px; font-size: 17px; line-height: 1.35; }
 #status b { font-size: 24px; display: block; }
@@ -90,7 +92,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .hint { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.35; }
 .lil-gui.lil-auto-place.lil-root, .lil-gui.autoPlace.root { top: 84px; left: 14px; right: auto; max-height: calc(100% - 300px); }
 @media (max-width: 720px) { #crash { top: auto; bottom: 12px; max-height: 50%; font-size: 15px; } #crash strong { font-size: 28px; } .hurt svg { width: 70px; } #dash { width: 210px; height: 133px; } #minimap { width: 120px; height: 120px; } #body-gauge { width: 170px; height: 129px; } }
-@media (prefers-reduced-motion: reduce) { #toast, .hurt g { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #toast, .hurt g, #blackout { transition: none; } }
 
 /* Phones only: the class is set by input/touch.ts */
 .phone { --l: max(12px, env(safe-area-inset-left)); --r: max(12px, env(safe-area-inset-right)); --b: max(12px, env(safe-area-inset-bottom)); --t: max(10px, env(safe-area-inset-top)); overscroll-behavior: none; }

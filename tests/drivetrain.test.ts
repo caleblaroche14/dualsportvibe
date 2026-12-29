@@ -41,3 +41,8 @@ it.each([0, 1])('bike %i: first gear with the gas shut holds you to a crawl down
   const down = (gear: number) => { const b = new BlendBike(BIKES[k], fnWorld((x) => -x * 0.3, 4)), i = neutralInput(); b.place(0, 0, 0); i.leanY = -0.6; b.drive.gear = gear; b.vel.set(4, -1.2, 0); b.rider.vel.copy(b.vel); if ('vc' in b) (b as unknown as { vc: { copy(v: unknown): void } }).vc.copy(b.vel); for (const w of b.wheels) w.omega = 4 / w.spec.radius; b.drive.omega = b.wheels[1].omega * b.drive.ratio(gear); for (let q = 0; q < 120 * 8; q++) b.step(1 / 120, i); return b.forwardSpeed * 2.237; };
   expect(down(1)).toBeLessThan(11); expect(down(2)).toBeGreaterThan(down(1) * 1.3);
 });
+it.each([0, 1])('bike %i: on a dirt hill too steep for plain grip the tyre digs in, so first gear still holds it well under its rev limit', (k) => {
+  const b = new BlendBike(BIKES[k], fnWorld((x) => -x * 0.6, 1)), i = neutralInput(); b.place(0, 0, 0); b.drive.gear = 1; b.vel.set(4, -2.4, 0); b.rider.vel.copy(b.vel); for (const w of b.wheels) w.omega = 4 / w.spec.radius; b.drive.omega = b.wheels[1].omega * b.drive.ratio(1);
+  for (let q = 0; q < 120 * 20; q++) b.step(1 / 120, i);
+  expect(b.crashed).toBe(''); expect(b.forwardSpeed * 2.237).toBeLessThan(32); expect(b.drive.rpm).toBeGreaterThan(3500); expect(b.drive.rpm).toBeLessThan(b.drive.spec.redline);
+});

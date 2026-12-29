@@ -767,7 +767,7 @@ export class Game {
     b.impact = 0;
     if (b.ragdoll) {
       const log = b.ragdoll.log;
-      if (log.thump > 1500) { this.audio.thud(log.thump, b.rider.pos); this.rig.bump(log.thump / 16000); }
+      if (log.thump > 1500) this.rig.bump(log.thump / 16000);
       log.thump = 0;
     }
     if (this.place) { if (!this.place.has(b.pos.x, b.pos.z)) void this.holdOn(); else if (Math.hypot(b.pos.x, b.pos.z) > TOO_FAR * (this.group.on ? 4 : 1)) void this.rideOn(); return; }
@@ -828,6 +828,7 @@ export class Game {
     }
     this.cars?.update(this.camera.position, riding ? dt * this.timeScale : 0, riding ? TICK - this.acc : 0);
     this.audio.ears.set(this.camera.position, this.camera.quaternion); this.audio.ears.vel.copy(b.crashed ? b.rider.vel : b.vel);
+    this.audio.fall(b.ragdoll?.log, b.rider.pos, dt, !riding);
     this.audio.cars(this.traffic?.cars, !riding, GFX.on ? WEATHER.wet : 0);
     if (this.group.on) {
       const at = performance.now() / 1000, braking = this.rider.frontBrake + this.rider.rearBrake > 0.05;

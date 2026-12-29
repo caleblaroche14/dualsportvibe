@@ -48,3 +48,7 @@ it.each([16, 18, 20, 24])('from %i m/s: highsides when a tyre that slid for a mo
   const slide = (hold: number) => { const { b, run, go } = sim(2); go(v); run(1, { d: 1 }); run(hold, { d: 1, space: 1 }); run(2, { w: 1 }); return b.crashed; };
   expect(slide(0.2)).toBe('Highside'); expect(slide(0.6)).toBe('Lowside');
 });
+it.each([0, 1, 2])('bike %i: the one brake works both wheels, and stops far shorter than skidding the back', (k) => {
+  const stop = (keys: Keys) => { const { b, run, go } = sim(k); go(16); const x = b.pos.x; let front = 0, rear = 0; run(1.5, keys, () => { front -= b.wheels[0].fx; rear -= b.wheels[1].fx; }); expect(b.crashed).toBe(''); return { far: b.pos.x - x, front, rear, v: b.forwardSpeed }; };
+  const s = stop({ s: 1 }), space = stop({ space: 1 }); expect(s.front).toBeGreaterThan(0); expect(s.rear).toBeGreaterThan(s.front * 0.08); expect(s.v).toBeLessThan(space.v - 3);
+});

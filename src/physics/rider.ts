@@ -157,6 +157,7 @@ export class RiderBrain {
   private brakeLoadR = 1100;
 
   reset() {
+    this.hill = 0;
     this.asked = this.out.leanX = this.out.push = 0;
     this.leanTarget = this.steerTarget = this.leanTrim = this.leanTargetRate = 0;
     this.frontMod = this.rearMod = this.throttleMod = 1;
@@ -177,7 +178,7 @@ export class RiderBrain {
     // Balance help presses the lean keys for you. It has the same body, reach and speed as the player, and never touches the bars.
     const push = help > 0 ? help * this.autoLean(dt, b, inp) : 0, leanX = clamp(inp.leanX + push / AUTO.power, -1, 1); // throwing real weight about any faster upsets the bike
     this.out.leanX = leanX; this.out.push = push;
-    this.moveBody(dt, inp, leanX, help, grounded, b.surge);
+    this.moveBody(dt, inp, leanX, help, grounded, b.surge, b.pitch);
 
     // --- steering ---
     const moving = smoothstep(1.2, 4, v);
@@ -382,13 +383,18 @@ export class RiderBrain {
     return clamp(push - k.limit * over, -k.power, k.power);
   }
 
+  /** Slope the rider has got used to (rad, + is up). */
+  private hill = 0;
   /** Move the rider's mass with limited speed, so a quick shift really shoves the bike. */
-  private moveBody(dt: number, inp: RiderInput, leanX: number, help: number, grounded: boolean, surge: number) {
+  private moveBody(dt: number, inp: RiderInput, leanX: number, help: number, grounded: boolean, surge: number, pitch: number) {
     const o = this.out;
     const up = inp.crouch ? -0.24 : inp.standing || !grounded ? 0.12 : 0;
     // Riders brace against acceleration without thinking about it; asking to sit back overrides that.
     const brace = grounded ? clamp(surge * 0.03, -0.1, 0.16) * clamp(1 + inp.leanY * 2, 0, 1) : 0;
-    const fwd = clamp((inp.leanY > 0 ? inp.leanY * 0.24 : inp.leanY * 0.36) + brace, -0.36, 0.28);
+    // Nose down a steep hill, hips go back over the seat to stay above the pegs. Leaning forward overrides that.
+    this.hill += (pitch - this.hill) * Math.min(1, dt * 0.8); // the hill, not each bump on it
+    const back = grounded ? clamp((this.hill + 0.2) * 0.8, -0.24, 0) * clamp(1 - inp.leanY * 2, 0, 1) : 0;
+    const fwd = clamp((inp.leanY > 0 ? inp.leanY * 0.24 : inp.leanY * 0.36) + brace + back, -0.36, 0.28);
     const reach = BODY.reach + (BODY.hang.reach - BODY.reach) * help, side = BODY.speed + (BODY.hang.speed - BODY.speed) * help;
     const want = [fwd, up - 0.05 * Math.abs(inp.leanY), leanX * reach];
     const popping = up >= 0 && o.offset[1] < -0.02;

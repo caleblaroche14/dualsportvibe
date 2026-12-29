@@ -19,6 +19,8 @@ const FIGURE: [Region, string][] = [
 
 export class InjuryPanel {
   private el = document.getElementById('crash')!;
+  /** Black behind the ride screen, so the injuries and the buttons still show. */
+  private black = document.getElementById('blackout')!;
   private drawn = -1;
   private doll?: Ragdoll;
 
@@ -30,12 +32,13 @@ export class InjuryPanel {
 
   update(reason: string, doll: Ragdoll | undefined, metric: boolean) {
     this.el.hidden = !reason;
+    this.black.classList.toggle('on', !!reason && !!doll && (doll.log.out || doll.log.dead));
     if (!reason || !doll) { this.doll = undefined; return; }
     const log = doll.log, $ = (q: string) => this.el.querySelector(q)!, list = log.injuries;
     const dist = metric ? `${log.slide.toFixed(0)} m` : `${(log.slide * 3.281).toFixed(0)} ft`;
     $('.facts').textContent = `Crashed at ${(log.speed * (metric ? 3.6 : 2.237)).toFixed(0)} ${metric ? 'km/h' : 'mph'}. Slid ${dist}. Hardest knock to the head ${log.peakG.toFixed(0)}\u00a0g.`;
     // Hold the verdict until the tumble is over.
-    $('.verdict').textContent = log.done || doll.time > 9 ? log.verdict : 'Still tumbling';
+    $('.verdict').textContent = log.done || log.dead || doll.time > 9 ? log.verdict : log.out ? 'Knocked out' : 'Still tumbling';
     if (this.doll === doll && this.drawn === log.version) return;
     this.doll = doll; this.drawn = log.version;
     $('strong').textContent = reason;
