@@ -19,8 +19,8 @@ export class Graphics {
   private rain?: Rain;
   /** Height of the ground, for rain to land on. */
   ground?: (x: number, z: number) => number;
-  /** Thunder: called when lightning strikes, with how far off it was (m). */
-  thunder?: (away: number) => void;
+  /** Thunder: called when lightning strikes, with how far off it was (m) and its bearing, from +x toward +z. */
+  thunder?: (away: number, way: number) => void;
   private calm = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(private gl: THREE.WebGLRenderer, private scene: THREE.Scene, sun: THREE.Vector3) { G.gSun.value.copy(sun); this.post = new Post(gl); }
@@ -59,7 +59,7 @@ export class Graphics {
     if (other) { other.environment = this.scene.environment; other.environmentIntensity = this.scene.environmentIntensity; }
     if (!GFX.on) { this.gl.render(other ?? this.scene, camera); return; }
     G.gTime.value += dt; this.since += dt;
-    WEATHER.onStrike = (away) => { if (!this.calm.matches) this.rain!.strike(camera); this.thunder?.(away); };
+    WEATHER.onStrike = (away) => { const way = this.calm.matches ? Math.random() * 6.28 : this.rain!.strike(camera); this.thunder?.(away, way); };
     if (!this.rain) this.scene.add((this.rain = new Rain()).group);
     WEATHER.update(dt); if (this.calm.matches) WEATHER.flash = 0; // no flashing for people who've asked for less
     const wind = WEATHER.now.wind; G.gMove.value.x += dt * 0.006 * (1 + 2.5 * wind); G.gMove.value.y += dt * 0.0025 * (1 + 2.5 * wind);

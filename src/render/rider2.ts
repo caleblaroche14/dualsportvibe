@@ -1,3 +1,4 @@
+import { sitBack } from './riderModel';
 import * as THREE from 'three';
 import { riderColours, riderParts, type RiderSetup } from '../garage/setup';
 import { PARTS, type Part } from '../physics/ragdoll';
@@ -23,6 +24,8 @@ export class RiderModel2 {
   private mesh: THREE.SkinnedMesh;
   private look = 0; private effort = 0;
   headVisible = true;
+  /** Where the rider's eyes are, in the world. Set by `update` while they're on the bike. */
+  readonly eyes = new THREE.Vector3();
 
   constructor(private spec: BikeSpec, setup: RiderSetup, q = 1, dirt = 0) {
     const k = new Kit(q); if (dirt) k.dirt = (p) => [0, 0.4, 0.9][dirt] * (1 - step(p.y, -1.0, 0.1) * 0.85);
@@ -38,7 +41,7 @@ export class RiderModel2 {
     if (!o.attached) { this.doll(p.doll); return; }
     const [cx, cy] = this.spec.com;
     this.root.position.copy(p.pos); this.root.quaternion.copy(p.quat);
-    const m = _a.copy(p.rider).sub(p.pos).applyQuaternion(_q.copy(p.quat).conjugate());
+    const m = _a.copy(p.rider).sub(p.pos).applyQuaternion(_q.copy(p.quat).conjugate()); if (!this.headVisible) sitBack(this.spec, m);
     this.effort += (THREE.MathUtils.clamp(o.push / 700, -1, 1) * 0.24 - this.effort) * Math.min(1, o.dt * 9); m.z = THREE.MathUtils.clamp(m.z + this.effort, -0.42, 0.42);
     const hip = _hip, chest = _chest; seat(this.spec, m, hip, chest);
     // The back curves: hips tip less than the chest does.
@@ -46,7 +49,7 @@ export class RiderModel2 {
     this.frame(B.pelvis, hip, up, _z.set(0, 0, 1)); const cq = this.frame(B.chest, _e.lerpVectors(hip, chest, 0.675), over, _z);
     const heart = _heart.copy(_e), chestQ = _cq.copy(cq);
     this.look += (o.steer * 0.55 - this.look) * Math.min(1, o.dt * 5);
-    const head = _f.copy(chest).add(_g.set(0.1, 0.25, 0)); this.set(B.head, head, _q.setFromEuler(_eu.set(0, -this.look, -0.1)), this.headVisible ? 1 : 0.0001, true);
+    const head = _f.copy(chest).add(_g.set(0.1, 0.25, 0)); this.eyes.copy(head).add(_g.set(0.11, 0.05, 0)).applyQuaternion(p.quat).add(p.pos); this.set(B.head, head, _q.setFromEuler(_eu.set(0, -this.look, -0.1)), this.headVisible ? 1 : 0.0001, true);
     for (const [s, n, i] of [[-1, 'L', 0], [1, 'R', 1]] as const) {
       // Arms: the palm sits on the grip, and the elbow finds its own way.
       const sh = _sh.set(0.012, 0.2, SHOULDER[2] * s).applyQuaternion(chestQ).add(heart), other = bike.grips[1 - i], grip = bike.grips[i], bar = _z.copy(grip).sub(other).multiplyScalar(s).normalize();

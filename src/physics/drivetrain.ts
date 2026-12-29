@@ -1,6 +1,9 @@
 import type { EngineSpec } from './specs';
 import { approach, clamp, curve, RPM, smoothstep } from './math';
 
+/** Mean pressure lost to squeezing air that never burns (bar). */
+const SQUEEZE = 0.55;
+
 export interface DriveInput {
   throttle: number;
   /** 0 = lever out, 1 = pulled in. */
@@ -70,8 +73,11 @@ export class Drivetrain {
     const G = this.ratio(), low = drag, e = this.spec.efficiency;
     return G ? clamp(((force * radius) / (G * e) + low) / Math.max(curve(this.spec.torque, this.rpm) + low, 1), 0, 1) : 0;
   }
-  /** Torque it takes to turn the engine over with the gas shut (Nm): Heywood's fit for rubbing and breathing, plus `suck` for pulling against a closed throttle. */
-  drag(rpm = this.rpm) { const k = Math.max(rpm, 0) / 1000; return ((0.97 + this.spec.suck + 0.15 * k + 0.05 * k * k) * 1e5 * this.spec.cc * 1e-6) / (4 * Math.PI); }
+  /**
+   * Torque it takes to turn the engine over with the gas shut (Nm). Heywood's fit for rubbing and breathing, plus `suck` for
+   * pulling against a closed throttle, plus SQUEEZE for what each compression loses to the cold walls and past the rings.
+   */
+  drag(rpm = this.rpm) { const k = Math.max(rpm, 0) / 1000; return ((0.97 + SQUEEZE + this.spec.suck + 0.15 * k + 0.05 * k * k) * 1e5 * this.spec.cc * 1e-6) / (4 * Math.PI); }
 
   /** dir +1 / -1. Returns false when the box refuses (end of range, or it would over-rev). */
   shift(dir: number, wheelOmega: number): boolean {

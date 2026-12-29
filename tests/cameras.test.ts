@@ -2,6 +2,11 @@ import { expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { CameraRig, LENS, VIEWS } from '../src/render/cameras';
 import { Pose } from '../src/render/pose';
+import { GARAGE } from '../src/garage/setup';
+import { seat } from '../src/physics/seat';
+import { BIKES } from '../src/physics/specs';
+import { RiderModel2 } from '../src/render/rider2';
+import { RiderModel, sitBack } from '../src/render/riderModel';
 import { fnWorld, rig } from './helpers';
 
 it('has a first person, close and far view, and each one shows the bike or sees ahead', () => {
@@ -36,4 +41,15 @@ it('first person stays in the rider\'s head through a crash', () => {
     if (m.ragdoll) { seen++; expect(cam.position.distanceTo(m.ragdoll.bodies[2].x)).toBeLessThan(0.45); }
   });
   expect(b.crashed).not.toBe(''); expect(seen).toBeGreaterThan(100);
+});
+
+it.each([0, 1, 2])('first person stays in front of the rider\'s own chest and neck on bike %i, however they lean', (bike) => {
+  const { b, run } = rig(bike); run(0.2); const spec = BIKES[bike], rest = new Vector3(spec.rider.pos[0] - spec.com[0], spec.rider.pos[1] - spec.com[1], 0);
+  for (const model of [new RiderModel(spec), new RiderModel2(spec, GARAGE.rider, 0.5)]) for (const [x, y, z] of [[0, 0, 0], [0.2, -0.05, 0], [-0.37, -0.05, 0], [0, -0.24, 0], [0.2, -0.24, 0], [0.2, -0.05, 0.25]]) {
+    const cam = new PerspectiveCamera(60, 1.5, 0.08, 1000), r = new CameraRig(cam, fnWorld()), pose = new Pose(); r.view = VIEWS.findIndex((v) => v.first); pose.capture(b);
+    const m = rest.clone().add(new Vector3(x, y, z)); pose.rider.copy(m).applyQuaternion(pose.quat).add(pose.pos);
+    model.headVisible = false; model.update(pose, { grips: [new Vector3(0.18, 0.66, -0.35), new Vector3(0.18, 0.66, 0.35)] }, { attached: true, feet: 0, push: 0, steer: 0, dt: 1 / 60 }); r.update(b, pose, 1 / 60, model.eyes);
+    const hip = new Vector3(), chest = new Vector3(); seat(spec, sitBack(spec, m), hip, chest); const eye = cam.position.clone().sub(pose.pos).applyQuaternion(pose.quat.clone().conjugate());
+    expect(eye.x - chest.x).toBeGreaterThan(0.18); expect(eye.y - chest.y).toBeGreaterThan(0.2); expect(Math.abs(eye.z - chest.z)).toBeLessThan(0.05);
+  }
 });

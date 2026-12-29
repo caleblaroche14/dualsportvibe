@@ -106,3 +106,10 @@ export function planCourse(t: Terrain): Course {
   const gates = [gate(first), ...Array.from({ length: legs - 1 }, (_, i) => gate(calm(Math.round(first + ((last - first) * (i + 1)) / legs)))), gate(last)];
   return { id: 'summit-drop-1', name: 'Summit Drop', line, gates, jumps, start: { x: line[3].x, z: line[3].z, yaw: Math.atan2(-line[3].tz, line[3].tx) }, carve, near: (x, z, room) => distance(x, z) < HALF + room };
 }
+
+/** The same course the other way: from the last gate back to the first, with its own times. `lead` is how far before the start line to set off (m). */
+export function reversed(c: Course, lead = 18): Course {
+  const last = c.line.length - 1, turn = <T extends { tx: number; tz: number }>(q: T): T => ({ ...q, tx: -q.tx, tz: -q.tz });
+  const line = [...c.line].reverse().map(turn), gates = [...c.gates].reverse().map((g) => ({ ...turn(g), at: last - g.at })), s = line[Math.max(0, gates[0].at - lead)];
+  return { ...c, id: `${c.id}-down`, line, gates, jumps: [], start: { x: s.x, z: s.z, yaw: Math.atan2(-s.tz, s.tx) } };
+}

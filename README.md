@@ -28,6 +28,7 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/physics/motorcycle.ts`, `rider.ts` | The bike itself, and REAL/IMPOSSIBLE, where you work the bars and your weight by hand. H or the menu swaps the two. `npm test` leaves out REAL/IMPOSSIBLE riding |
 | `src/world/hillclimb.ts` | Random hillclimbs. `planHill(seed)` decides the pitches, flat spots, creek crossings, rocks and trees; `buildHill` makes the ground. One seed is always the same hill, which is how a ride shares it |
 | `src/world/hillDesign.ts` | Hills you build: sections with a steepness, length, bend and trouble, turned into the same plan a random hill uses. Also hill codes for sharing, and the saved list (`my-hills` in localStorage) |
+| `reversed` in `src/race/course.ts` | Any hill from the top down (1 swaps ends), with its own times. Built hills are rebuilt with their jumps turned round |
 | `src/editor/hillBuilder.ts`, `hillView.ts` | The hill builder's panel, handles and side view, and its live 3D preview. The preview runs `buildHill` in draft mode, so what you see is what you ride |
 | `src/phone.ts`, `src/input/touch.ts` | Phones only (`PHONE`): on-screen controls feeding the same inputs as the keys, a phone layout (`.phone` in `style.css`) and lighter drawing. Everything else is untouched elsewhere |
 | `src/ui/miniMap.ts`, `bigMap.ts` | The round, heading-up mini map, always on screen. A click or K opens the fullscreen one, which pauses the ride: drag, scroll to zoom, north up |
@@ -36,12 +37,13 @@ Controls are on the start screen (Esc). Keys are defined at the top of `src/inpu
 | `src/world/trees.ts` | The tree kinds (`SPECIES`), grown in code, and `Forest`, which draws them. Add a kind to `SPECIES`, then plant it in `pick` in `mountain.ts` |
 | `src/world/grass.ts`, `birds.ts` | Undergrowth that follows the rider, and the flocks overhead |
 | `src/graphics/` | Graphics V2, next to V1's original look. J or the menu swaps them live. V2 only adds to materials while it's on (`enhance` and `twoLooks` in `materials.ts`), so V1's shaders stay as they were. `settings.ts` holds the sliders and what each level means, `weather.ts` how the weather changes (`WEATHER.now`, with `gSkies` and `gWet` in the shaders), `rain.ts` the drops, splashes and lightning, `glsl.ts` the sky, clouds and haze everything shares, `bake.ts` the ground textures (drawn on the graphics card at start), `post.ts` contact shading, glow and the last frame that water mirrors, `water.ts` V2's water, `world.ts` ties it together |
+| `src/audio/space.ts` | Where every sound is around your head (`Ears` is the camera, `Spot` is one placed sound), for headphones or speakers |
 | `src/audio/nature.ts` | Streams, lake, wind and birdsong, by distance and direction |
 | `src/world/water.ts` | Moving water for streams and the lake |
 | `src/garage/setup.ts`, `src/ui/garage.ts` | Every part, piece of gear and colour, and the screen that picks them. I or the menu opens it |
 | `src/render/bike2.ts`, `bikeParts.ts`, `rider2.ts`, `kit.ts` | The V2 models. `kit.ts` bakes many shapes into one mesh so detail stays cheap. V1's are `bikeModel.ts` and `riderModel.ts`; `models.ts` picks |
 | `src/traffic/` | Cars on paved roads |
-| `src/race/` | The daily race: `course.ts` plans the course and jumps, `run.ts` times it, `board.ts` is the leader board, `view.ts` draws the gates and signs |
+| `src/race/` | Races and the daily challenge: `daily.ts` says what today's is, `course.ts` plans the course and jumps, `run.ts` times it, `board.ts` is the leader board, `view.ts` draws the gates and signs |
 | `src/net/group.ts`, `src/render/riders.ts` | Riding together, in the browser |
 | `server/` | Riding together, on the laptop: `host.ts` (the command), `ride.ts` (passes riders along), `races.ts` (the shared board), `pi-setup.sh` |
 | `src/roads/` | Real places: OpenStreetMap roads, elevation tiles, and the builder that turns them into terrain |
@@ -72,10 +74,16 @@ so the printed link is right. Other options: `--port`, and `--code` to keep the 
 - The link holds the ride code, and anyone with it can join. The connection is plain http, not encrypted.
 - Riders can't hit each other. Traffic and the terrain editor are off while riding together, and the host picks the world.
 
-## Daily race
+## Menu and daily challenge
 
-Summit Drop starts beside the mountain's summit. O or the menu takes you there; R goes back to the last gate with the clock
-running. The course is the same every day and the board starts fresh each day. Alone, times stay in the browser. Riding
+`src/ui/menu.ts` is both the title screen and the pause menu, styled in `src/ui/menu.css`; `src/ui/focus.ts` moves round it with arrow keys or
+a controller. The tiles' pictures in `src/ui/shots/` were taken in the game. What the daily challenge is comes from one object, `CHALLENGE` in
+`src/race/daily.ts`: a hill (down or up, a new one every day unless given a seed) or Summit Drop. An admin panel only has to set that.
+
+## Summit Drop
+
+Summit Drop starts beside the mountain's summit. O or the menu takes you there; a crash ends the run, and R goes
+back to the start with the clock at zero. The course is the same every day and the board starts fresh each day. Alone, times stay in the browser. Riding
 together, the laptop keeps them in `server/data/races.json`. Times come from each player's own game, so the board trusts them.
 
 ## Garage
@@ -97,6 +105,7 @@ suspension strokes, two wheel spins, the crank and a moving rider mass.
   brakes. At full it pushes much harder than a real body could. The lean keys then set how far the bike should lean.
 - Torque control holds back gas to stop wheelies and wheelspin. At 0 the throttle goes straight to the engine.
 - Lean keys move in steps (`src/input/notches.ts`): tap for one step that stays, hold to lean all the way (letting go sits back up), both together to sit up.
+- Backflips (MAIN PHYSICS, `flip` in `src/v3/bike.ts`, tuned in `BLEND.flip`): gas and weight back in the air, with at least `air` seconds left before landing. Let go and the rider brings it round to land.
 - With the sliders off, no bike has traction control, wheelie control or ABS.
 - Helpers that act as outside forces: a foot-down force below about 9 mph and a small body-control torque while a
   weight key is held with the front wheel off the ground. Its size is `air` in `SPORT`.
@@ -142,6 +151,6 @@ Map data is © OpenStreetMap contributors (ODbL), and that credit has to stay vi
 
 - `src/physics/ragdoll.ts`: the thrown rider, 13 bodies and 12 joints with human ranges of motion, stepped with the bike. It
   hits the ground, trees and the bike, and pushes back on the bike. Starts from the riding pose (`seat.ts`) and speed.
-- `src/physics/injuries.ts`: injuries from measured contact force, joint bending, neck pull, head acceleration and slide energy.
+- `src/physics/injuries.ts`: injuries from measured contact force, joint bending, head acceleration and slide energy. The neck uses the crash-test neck injury number (push or pull plus bending). Each injury has a level and the weeks before you could ride.
   Limits are tables at the top, rounded from impact research. A game estimate, not medical advice.
 - `src/ui/injuryPanel.ts`: the body diagram and list.

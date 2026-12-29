@@ -68,7 +68,8 @@ function fords(d: Design) {
 }
 
 /** Turn a design into a plan the ground can be cut from. */
-export function planOf(d: Design): HillPlan {
+/** `down`: shaped for riding from the top, which only turns the jumps round. */
+export function planOf(d: Design, down = false): HillPlan {
   const at = spans(d), S = d.sections, long = at[at.length - 1][1], grades: number[] = [], noise = makeNoise(d.seed + 3);
   S.forEach((s, i) => { while (grades.length < at[i][1] * 2) grades.push(s.grade); });
   const hill = profile(long, grades), trouble: Trouble[] = [], ledges: number[] = [], steps: number[] = [], rocks: [number, number, number][] = [], bogs: number[] = [], boulders: [number, number, number][] = [], crossings = fords(d);
@@ -90,7 +91,7 @@ export function planOf(d: Design): HillPlan {
     for (let i = 0; i < S.length; i++) {
       const s = S[i], [a, b] = at[i];
       if (s.whoops && q > a && q < b) h += (0.08 + s.whoops * 0.42) * (1 - Math.cos(((q - a) / (b - a)) * Math.max(1, Math.round((b - a) / 7.5)) * Math.PI * 2)) * 0.5;
-      if (s.jump) { const lip = q - (a + s.len * 0.7), run = 4 + s.jump * 3.2; if (lip > -run && lip < 1.6) h += s.jump * (lip < 0 ? (1 + lip / run) ** 1.6 : 1 - smoothstep(0, 1.6, lip)); }
+      if (s.jump) { const lip = down ? a + s.len * 0.3 - q : q - (a + s.len * 0.7), run = 4 + s.jump * 3.2; if (lip > -run && lip < 1.6) h += s.jump * (lip < 0 ? (1 + lip / run) ** 1.6 : 1 - smoothstep(0, 1.6, lip)); }
     }
     return h;
   };

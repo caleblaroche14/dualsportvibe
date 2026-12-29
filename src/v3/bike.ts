@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { approach, clamp, smoothstep } from '../physics/math';
 import { Motorcycle, type CrashReason } from '../physics/motorcycle';
 import { HELP, neutralInput, NO_HELP, RiderBrain, type Assists, type Help, type RiderInput, type RiderOutput } from '../physics/rider';
@@ -5,6 +6,7 @@ import type { BikeSpec } from '../physics/specs';
 import type { World } from '../physics/world';
 
 const G = 9.81;
+const _fwd = new Vector3(), _up = new Vector3(), _right = new Vector3(), _across = new Vector3(), _twist = new Vector3(), _spin = new Vector3();
 
 /** How V3 rides. Everything worth tuning by feel is here. */
 export const BLEND = {
@@ -24,6 +26,11 @@ export const BLEND = {
   rear: [0.3, 0.66], front: [0.16, 0.36],
   /** Extra slide the rider rides out on loose ground (rad), where sliding is normal. */
   loose: 0.34,
+  /**
+   * Backflips: gas on and weight right back in the air. `spin` is the fastest it is thrown round (rad/s), `push` and
+   * `stop` how hard the rider can start and check it (N m), `air` the least time left in the air to begin one (s).
+   */
+  flip: { spin: 5.8, push: 400, stop: 460, hold: 420, air: 1.2, early: 0.12 },
   /** How firmly the tail is kept in line while it grips (N m per rad/s). */
   settle: 260,
 };
@@ -45,7 +52,7 @@ class BlendRider extends RiderBrain {
 
   override reset() {
     super.reset();
-    this.ask = this.plan = this.planRate = this.bars = this.skid = this.wait = 0; this.backing = false; this.grip = 1;
+    this.ask = this.plan = this.planRate = this.bars = this.skid = this.wait = 0; this.backing = false; this.grip = 1; this.flipping = false;
     this.out.yawTorque = this.out.paddle = 0;
   }
 
@@ -93,6 +100,7 @@ class BlendRider extends RiderBrain {
       const path = Math.atan2(b.vel.y, Math.max(Math.hypot(b.vel.x, b.vel.z), 3));
       o.pitchTorque = clamp(260 * (clamp(path * 0.75, -0.6, 0.5) - b.pitch) - 60 * b.pitchRate, -150, 150);
     }
+    this.flip(b, inp, grounded, o);
     this.brakes(dt, b, inp, grounded, v, mass, o);
     return o;
   }
@@ -118,6 +126,49 @@ class BlendRider extends RiderBrain {
     this.steerTarget = this.bars;
     // Strong but not endless arms.
     this.out.steerTorque = clamp(1500 * (this.bars - b.steer) + 48 * ((this.bars - was) / dt - b.steerRate) - b.barLoad, -200, 200);
+  }
+
+  /** Going over backward, or bringing it back round to land. */
+  flipping = false;
+  /**
+   * Held back with the gas on, the rider throws the bike round. Let go of either and they spot the ground: carry on
+   * round at whatever rate gets the wheels under it in time, then stop it there. Too little air left and it won't make it.
+   */
+  private flip(b: Motorcycle, inp: RiderInput, grounded: boolean, o: RiderOutput) {
+    const F = BLEND.flip, ask = !grounded && inp.throttle > 0.5 ? clamp((-inp.leanY - 0.4) / 0.5, 0, 1) : 0;
+    o.twist.fill(0);
+    if (grounded) { this.flipping = false; return; }
+    if (!this.flipping && !ask) return;
+    const land = this.landing(b);
+    if (!this.flipping) { if (b.airTime < 0.1 || land.time < F.air) return; this.flipping = true; }
+    const fwd = _fwd.set(1, 0, 0).applyQuaternion(b.quat), up = _up.set(0, 1, 0).applyQuaternion(b.quat), right = _right.set(0, 0, 1).applyQuaternion(b.quat);
+    let want: number;
+    if (ask) want = F.spin * ask;
+    else {
+      // How far round there still is to go, always onward while it is spinning.
+      let left = land.slope + 0.06 - Math.atan2(fwd.y, up.y);
+      left = Math.atan2(Math.sin(left), Math.cos(left));
+      // Past level already: round again only if there is air for it, else haul it back.
+      if (left < 0 && b.pitchRate > 0.8 && (left + 2 * Math.PI) / F.spin < land.time - 0.1) left += 2 * Math.PI;
+      want = clamp(left / Math.max(Math.min(land.time - F.early, 0.9), 0.2), -F.spin, F.spin * 1.15);
+      if (Math.abs(left) < 0.12 && Math.abs(b.pitchRate) < 0.5) this.flipping = false;
+    }
+    const pitch = clamp(520 * (want - b.pitchRate), -F.stop, want > b.pitchRate && ask ? F.push : F.stop);
+    // Round one level axis, square to the way it is flying: that is what keeps a flip from turning into a tumble.
+    const across = _across.set(-b.vel.z, 0, b.vel.x); if (across.lengthSq() < 1) across.copy(right).setY(0); across.normalize();
+    const t = _twist.copy(right).cross(across).multiplyScalar(700).addScaledVector(_spin.copy(b.omega).addScaledVector(right, -b.pitchRate), -160);
+    if (t.length() > F.hold) t.setLength(F.hold);
+    t.addScaledVector(right, pitch);
+    o.rollTorque = o.yawTorque = o.pitchTorque = 0; o.twist[0] = t.x; o.twist[1] = t.y; o.twist[2] = t.z;
+    this.plan = this.planRate = 0;
+  }
+  /** Seconds until the ground comes up, and its slope along the way the bike is going (rad). */
+  private landing(b: Motorcycle) {
+    const { pos: p, vel: v } = b, clear = 0.55, on = Math.max(Math.hypot(v.x, v.z), 1);
+    let time = 0;
+    while (time < 4) { time += 0.08; if (p.y - clear + v.y * time - G / 2 * time * time < b.world.heightAt(p.x + v.x * time, p.z + v.z * time)) break; }
+    const x = p.x + v.x * time, z = p.z + v.z * time, d = 0.8 / on;
+    return { time, slope: Math.atan2(b.world.heightAt(x + v.x * d, z + v.z * d) - b.world.heightAt(x - v.x * d, z - v.z * d), 1.6) };
   }
 
   private lineUp(b: Motorcycle) {

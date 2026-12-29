@@ -1,11 +1,17 @@
 import { PHONE } from '../phone';
 import { BIKES } from '../physics/specs';
+import type { Board } from '../race/board';
 import { findPlace } from '../roads/osm';
+import { VIEWS } from '../render/cameras';
+import type { Press } from '../input/input';
+import { dailyPage, sheet } from './daily';
+import { spots, step } from './focus';
 import { MapPicker } from './mapPicker';
 import type { Mode } from './modes';
 import { myHills, type Design } from '../world/hillDesign';
 import { GFX, lookNow, setLook, type Look } from '../graphics/settings';
-import { graphicsPanel, lensPanel, loadPrefs, prefsPanel, trafficPanel, sightPanel } from './prefs';
+import type { Listening } from '../audio/space';
+import { graphicsPanel, lensPanel, soundPanel, loadPrefs, prefsPanel, stepper, trafficPanel, sightPanel, weatherPanel } from './prefs';
 
 /** Good places to start, all checked to load. */
 const PLACES: [string, number, number][] = [
@@ -13,105 +19,121 @@ const PLACES: [string, number, number][] = [
 ];
 /** A legal trail in Vermont that's always worth a visit: Class 4 roads and legal trails all round it. */
 export const VERMONT = { lat: 44.44305, lon: -72.49934, size: 4096, name: 'Eagle Ledge Trail, Vermont', heading: -2.24 };
-export type Demo = 'vermont' | 'demo' | 'mountain' | 'endless' | 'race' | 'hill' | 'build';
+/** Everything you can ride that isn't a real place. */
+export type Start = 'daily' | 'race' | 'down' | 'hill' | 'mountain' | 'demo' | 'endless' | 'build';
 export interface Pick { lat: number; lon: number; size: number; name: string }
+export type Page = 'daily' | 'ride' | 'roads' | 'online' | 'garage' | 'settings';
 
-const MIX_CONTROLS: [string, string][] = [
-  ['Gas', 'W'], ['Brakes, hold to back up', 'S'], ['Lock the rear brake', 'Space'], ['Steer', 'A D'], ['Lean your body (tap: one step that stays, hold: all the way)', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'],
-  ['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Half gas or brake', 'F'], ['Crouch, release to pop', 'C'], ['Stand, sit', 'Z'],
-  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Back to start', 'Backspace'], ['Swap physics', 'H'], ['Swap graphics V1, V2, V3', 'J'], ['Change camera view', 'V'], ['Full map', 'K'], ['Garage', 'I'], ['Race start', 'O'], ['New random hill, or edit your own', 'Enter'], ['Swap bike', 'B'],
-  ['Auto shift', 'T'], ['Terrain editor', 'Tab'], ['Mute', 'M'], ['mph, km/h', 'U'],
-];
-const CONTROLS: [string, string][] = [
-  ['Throttle', 'W'], ['Front brake', 'S'], ['Rear brake', 'Space'], ['Turn bars left, right', 'A D'], ['Lean (tap: one step that stays, hold: all the way)', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'],
-  ['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Half throttle or brake', 'F'], ['Crouch, release to pop', 'C'], ['Stand, sit', 'Z'],
-  ['Back to the road', 'R'], ['Pick up the bike here', 'Y'], ['Swap physics', 'H'], ['Swap graphics V1, V2, V3', 'J'], ['Full map', 'K'], ['Garage', 'I'], ['Race start', 'O'], ['New random hill, or edit your own', 'Enter'], ['Back to start', 'Backspace'], ['Change camera view', 'V'], ['Terrain editor', 'Tab'], ['Swap bike', 'B'],
-  ['Auto shift', 'T'], ['Tuning panel', 'G'], ['Telemetry', 'L'], ['Mute', 'M'], ['mph, km/h', 'U'],
+const RIDES: [string, [Start, string, string][]][] = [
+  ['Against the clock', [['race', 'Summit Drop', '1.3 miles off the top of the mountain, over jumps, gaps and whoops'], ['down', 'Downhill run', 'A new random hill, from the top: drops, ledges, creeks and mud'], ['hill', 'Hillclimb', 'A new random hill, from the bottom, with a wall at the top']]],
+  ['Free ride', [['mountain', 'Mountain trail', 'From a 2,300 ft summit down through deep forest to the lake'], ['demo', 'Demo track', 'Jumps, berms and whoops'], ['endless', 'Endless road', 'Flat, straight and never ends']]],
 ];
 
-const TOUCH_CONTROLS: [string, string][] = [
-  ['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Lock the rear brake', 'Skid'], ['Crouch, let go to hop', 'Hop'],
-  ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'],
+const K = (...rows: [string, string][]) => rows;
+/** The keys, by what they're for. */
+const keys = (m: Mode): [string, [string, string][]][] => [
+  ['Riding', K(['Gas', 'W'], m === 'v3' ? ['Brakes, hold to back up', 'S'] : ['Front brake', 'S'], ['Rear brake', 'Space'], [m === 'v3' ? 'Steer' : 'Turn the bars', 'A D'], ['Half gas or brake', 'F'])],
+  ['Your body', K(['Lean: tap for a step, hold for all', '← →'], ['Sit up from a lean', '← + →'], ['Weight forward, back', '↑ ↓'], ['Stand, sit', 'Z'], ['Crouch, release to pop', 'C'], ...(m === 'v3' ? K(['Backflip off a big jump', 'W + ↓']) : []))],
+  ['Gears and engine', K(['Shift up, down', 'E Q'], ['Clutch', 'Shift'], ['Neutral', 'N'], ['Start the engine', 'X'], ['Auto shift', 'T'])],
+  ['Getting around', K(['Back to the road, or restart a timed run', 'R'], ['Pick up the bike here', 'Y'], ['Back to the start', 'Backspace'], ['Full map', 'K'], ['Summit Drop start, on the mountain', 'O'], ['New random hill, or edit your own', 'Enter'], ['Ride a hill down, or back up', '1'])],
+  ['Bike and view', K(['Change camera', 'V'], ['Garage', 'I'], ['Swap bike', 'B'], ['Swap physics', 'H'], ['Swap graphics', 'J'], ['Mute', 'M'], ['mph, km/h', 'U'])],
+  ['Tools', K(['Menu', 'Esc'], ['Edit the ground or the hill', 'Tab'], ['Tuning panel', 'G'], ['Telemetry', 'L'])],
 ];
-const keyList = (list: [string, string][]) => PHONE ? `<div class="keys">${TOUCH_CONTROLS.map(([a, k]) => `<div><span>${a}</span><span>${k}</span></div>`).join('')}</div>` : `<div class="keys">${list.map(([a, k]) => `<div><span>${a}</span><span>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
+const PAD: [string, [string, string][]][] = [['Controller', K(['Gas, front brake', 'RT LT'], ['Rear brake', 'A'], ['Steer', 'Left stick'], ['Move your weight', 'Right stick'], ['Shift up, down', 'B X'], ['Clutch', 'LB'], ['Crouch, release to pop', 'RB'], ['Back to the road, or restart a run', 'Y'], ['Back to the start', 'View'], ['Change camera', 'Right stick click'], ['Menu', 'Menu'])]];
+const TOUCH: [string, [string, string][]][] = [['Touch', K(['Gas and brake', 'Thumb higher is more'], ['Steer', 'Slide between the arrows'], ['Lean your body, sit back for wheelies', 'Lean stick'], ['Lock the rear brake', 'Skid'], ['Crouch, let go to hop', 'Hop'], ['Shift', 'Gear + and −'], ['Look around', 'Drag the view'], ['Full map', 'Tap the mini map'])]];
+const cap = (k: string) => (/^(← \+ →|W \+ ↓|.* stick.*)$/.test(k) ? [k] : k.split(' ')).map((x) => `<kbd>${x}</kbd>`).join(' ');
+const keyList = (list: [string, [string, string][]][], plain = false) => `<div class="keys">${list.map(([h, rows]) => `<section><h3>${h}</h3>${rows.map(([a, k]) => `<div><span>${a}</span><span>${plain ? k : cap(k)}</span></div>`).join('')}</section>`).join('')}</div>`;
 
+const NAV: [Page, string][] = [['daily', 'Daily challenge'], ['ride', 'Ride'], ['roads', 'Real roads'], ['online', 'Ride together'], ['garage', 'Garage'], ['settings', 'Settings']];
+const TABS: [string, string][] = [['riding', 'Riding'], ['world', 'World'], ['graphics', 'Graphics'], ['camera', 'Camera'], ['sound', 'Sound'], ['controls', 'Controls']];
+const page = (p: Page, title: string, body: string) => `<section class="page" data-page="${p}" aria-label="${title}" hidden><button type="button" class="back" data-back>‹ Menu</button>${p === 'daily' ? '' : `<h2>${title}</h2>`}${body}</section>`;
+const tab = (t: string, body: string) => `<div class="tab" data-tab="${t}" role="tabpanel" hidden>${body}</div>`;
+
+/** Settings the game itself keeps. */
+export interface Options { auto: boolean; metric: boolean; sound: boolean; view: number }
+export interface MenuCalls {
+  bike(i: number): void; go(): void; start(k: Start): void; own(d: Design): void; place(p: Pick & { heading?: number }): void; again(): void; restart(): void;
+  mode(m: Mode): void; look(): void; sight(): void; traffic(): void; listen(on: Listening): void; join(link: string, name: string): void; leave(): void; visit(id: number): void; garage(): void;
+  /** The daily page is showing: get the shared times, if there are any. */
+  daily(): void; options: Options;
+}
+
+/** The title screen and the pause menu: the same pages, with the bike and the world behind them. */
 export class Menu {
   private el = document.getElementById('menu')!;
-  private sync = () => {};
-  private showDials = () => {};
   private map!: MapPicker;
-  /** The question shown when the game loads, in place of the full menu. */
-  get asking() { return this.el.classList.contains('asking'); }
+  private shows: (() => void)[] = [];
+  private showDials = () => {};
+  /** Nobody has ridden yet: this is the title screen. */
+  home = true;
+  private at: Page = 'daily'; private tab = 'riding'; private me = 'You'; private shared?: Board;
   get open() { return !this.el.hidden; }
+  /** Let the camera circle the bike. Not over the settings, where you want to see what they do. */
+  get tour() { return this.open && this.home && this.at !== 'settings'; }
 
-  constructor(cb: { bike: (i: number) => void; go: () => void; demo: () => void; endless: () => void; mountain: () => void; hill: () => void; own: (d: Design) => void; place: (p: Pick) => void; again: () => void; start: (kind: Demo) => void; mode: (m: Mode) => void; look: () => void; sight: () => void; traffic: () => void; join: (link: string, name: string) => void; leave: () => void; visit: (id: number) => void; garage: () => void }) {
+  constructor(private cb: MenuCalls) {
     loadPrefs();
-    this.el.innerHTML = `<div class="inner"><h1>Dual Sport</h1>
-      <div class="ask"><p class="question">Where do you want to ride?</p><button type="button" id="again" class="primary" hidden></button><div class="skip"><span>Skip to a demo:</span><button type="button" data-start="demo">Demo track</button><button type="button" data-start="mountain">Mountain trail</button><button type="button" data-start="hill">Random hillclimb</button><button type="button" data-start="build">Build a hill</button><button type="button" data-start="endless">Endless road</button><button type="button" data-start="vermont">Vermont trail</button><button type="button" data-start="race">Daily race</button><button type="button" data-garage>Garage</button><button type="button" id="full">Bikes and settings</button></div></div>
-      <section id="together"><h2>Ride together</h2><p class="note" id="with-how">Ride with friends. One person runs <b>npm run host</b> on their computer and sends the link it prints. Paste it here, or just open it.</p>
-        <form id="with-join"><input id="with-name" maxlength="16" placeholder="Your name" aria-label="Your name" autocomplete="nickname"><input id="with-link" placeholder="Paste the ride link" aria-label="Ride link" autocomplete="off"><button class="primary">Join</button></form>
-        <div id="with-now" hidden><p id="with-state" role="status"></p><div id="with-who"></div><div class="chips" id="with-do"></div></div></section>
-      <h2>Bike</h2><div class="cards">${BIKES.map((b, i) => `<button data-bike="${i}"><b>${b.name}</b><span>${b.blurb}</span></button>`).join('')}</div><p class="garage"><button type="button" data-garage>Open the garage</button><span>Paint, parts and riding gear</span></p>
-      <h2>Riding</h2><div class="cards"><button data-mode="v3"><b>MAIN PHYSICS</b><span>Hold a side to lean into the turn. You shift, throw your weight and get all the torque. Slides, highsides and loop-outs are yours too</span></button><button data-mode="v1"><b>REAL/IMPOSSIBLE</b><span>You work the bars and your weight, and nothing holds the bike up unless you turn on help</span></button></div>
-      <h2>Where</h2><div class="cards"><button data-where="demo"><b>Demo track</b><span>Jumps, berms and whoops</span></button><button data-where="mountain"><b>Mountain trail</b><span>Dirt from a 2,300 ft summit down through deep forest, streams and a lakeside road</span></button><button data-where="hill"><b>Random hillclimb</b><span id="hill-now">A new hill every time: rocks, creek crossings, mud and a wall at the top. Pick it again for another</span></button><button data-where="build"><b>Build a hill</b><span>Shape your own climb in 3D, save it and ride it</span></button><button data-where="endless"><b>Endless road</b><span>Flat, straight and never ends</span></button><button data-where="race"><b>Daily race</b><span>Summit Drop: 1.3 miles off the top of the mountain, over jumps, gaps and whoops. The board starts empty every day</span></button><button data-where="place"><b>Real roads</b><span id="place-now">Anywhere on Earth: real roads, hills, forests, fields and towns, read from maps and satellite images</span></button></div>
-      <section id="mine" hidden><h2>Your hills</h2><div class="chips"></div></section>
-      <section id="places" hidden>
-        <form id="find"><input id="find-q" type="search" placeholder="Town, pass, road, or 46.53, 10.45" aria-label="Search for a place"><button>Search</button></form>
-        <div id="found" class="chips"></div>
-        <div class="mapwrap"><canvas id="pick" tabindex="0" aria-label="Map. Drag to move, plus and minus to zoom"></canvas>
-          <div class="zoom"><button data-z="1" aria-label="Zoom in">+</button><button data-z="-1" aria-label="Zoom out">−</button></div>
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></div>
-        <div class="buildrow"><label>Area <select id="size"><option value="4096">4 km</option><option value="8192" selected>8 km</option><option value="16384">16 km</option><option value="24576">24 km</option><option value="32768">32 km</option></select></label><button id="build" class="primary">Load the orange square</button></div>
-        <p class="note">You start in the middle. The square is downloaded ahead while you ride, and the map keeps loading past its edge.</p><p id="place-msg" role="status"></p>
-      </section>
-      <button id="go" class="primary">Ride</button>
-      <h2>Graphics</h2><div class="cards"><button data-look="v3"><b>Graphics V3</b><span>A painted world: bold skies, rich colour and soft, round trees, with the same weather and sliders as V2</span></button><button data-look="v2"><b>Graphics V2</b><span>Realistic light, sky, ground, plants and water, with sliders to trade looks for speed</span></button><button data-look="v1"><b>Graphics V1</b><span>The original look, simple and quick</span></button></div><div id="sight" class="sliders"></div><div id="dials" class="sliders" hidden></div>
-      <h2>Roads</h2><div id="traffic" class="sliders"></div>
-      <h2>Camera</h2><div id="lens" class="sliders"></div>
-      <div id="v1-help"><h2>Steering</h2><p class="note">The keys turn the handlebars, and you do the countersteering. At speed, push <b>left</b> to drop the bike <b>right</b>, then push <b>right</b> to catch it and stand it back up. Your feet help below about 9 mph. With balance help off, nothing else holds the bike up but you, so keep making small taps.</p><div id="prefs" class="sliders"></div>
-      <h2>Controls</h2>${keyList(CONTROLS)}</div>
-      <div id="v3-help" hidden><h2>Steering</h2><p class="note">Hold a side and the bike leans into the turn. The rider keeps it up while the tyres grip. Lock the rear, or stay on full gas while leaned over, and it will slide, then throw you off. Lean your body into a turn to go tighter, right up to the edge of grip. ${PHONE ? 'Keep your thumb low on Gas for less of it.' : 'Hold F for half gas.'}</p><div id="prefs3" class="sliders"></div>
-      <h2>Controls</h2>${keyList(MIX_CONTROLS)}</div>
-      <h2>Gamepad</h2><div class="pad">Triggers for throttle and front brake, A rear brake, left stick steers, right stick moves your weight, B and X shift, LB clutch, RB crouch, Y puts you back on the road.</div>${PHONE ? `<p class="credits">${document.getElementById('credit')!.textContent}</p>` : ''}
-    </div>`;
-    this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => (b.onclick = () => cb.bike(+b.dataset.bike!)));
-    this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => (b.onclick = () => cb.mode(b.dataset.mode as Mode)));
-    this.el.querySelectorAll<HTMLElement>('[data-look]').forEach((b) => (b.onclick = () => { const l = b.dataset.look as Look; if (l !== lookNow()) { setLook(l); cb.look(); } }));
-    const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!;
-    const map = new MapPicker($<HTMLCanvasElement>('#pick'), () => (name = ''));
-    let name = '';
-    this.map = map;
-    this.el.querySelectorAll<HTMLElement>('[data-start]').forEach((b) => (b.onclick = () => cb.start(b.dataset.start as Demo)));
-    $('#again').onclick = () => cb.again();
-    $('#full').onclick = () => this.show(true);
+    const tiles = (list: [Start, string, string][]) => `<div class="tiles">${list.map(([k, n, about]) => `<button type="button" class="tile shot-${k}" data-start="${k}"><b>${n}</b><span>${about}</span></button>`).join('')}</div>`;
+    this.el.innerHTML = `<header class="brand"><h1 aria-label="Dual Sport"><b>Dual</b><b>Sport</b></h1><p id="m-where"></p></header>
+      <nav id="m-nav" aria-label="Menu"><button type="button" data-do="go" class="pausing">Resume</button><button type="button" data-do="restart" class="pausing" id="m-restart">Restart</button>${NAV.map(([p, n]) => `<button type="button" data-page="${p}">${n}${p === 'daily' ? '<small></small>' : ''}</button>`).join('')}</nav>
+      <div id="m-pages">
+        ${page('daily', 'Daily challenge', `<div class="kicker"><b>Daily challenge</b><span class="day"></span></div><h2 class="title"></h2><p class="what"></p><dl class="facts"></dl><div class="side"></div><div class="go"><button type="button" class="primary big" data-start="daily">Ride it</button><span class="left"></span></div><div class="board"><h3></h3><ol></ol></div>`)}
+        ${page('ride', 'Ride', `${RIDES.map(([h, l]) => `<h3>${h}</h3>${tiles(l)}`).join('')}<h3>Your hills</h3><div class="tiles own"><button type="button" class="tile shot-build" data-start="build"><b>Build a hill</b><span>Shape your own climb in 3D, save it and ride it</span></button><div id="mine" class="list"></div></div>`)}
+        ${page('roads', 'Real roads', `<p class="note">Anywhere on Earth: real roads, hills, forests, fields and towns, read from maps and satellite images.</p><button type="button" id="again" class="primary" hidden></button>
+          <form id="find"><input id="find-q" type="search" placeholder="Town, pass, road, or 46.53, 10.45" aria-label="Search for a place"><button>Search</button></form><div id="found" class="chips"></div>
+          <div class="mapwrap"><canvas id="pick" tabindex="0" aria-label="Map. Drag to move, plus and minus to zoom"></canvas><div class="zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" tabindex="-1">© OpenStreetMap contributors</a></div>
+          <div id="size" class="sliders"></div><div class="go"><button type="button" id="build" class="primary big">Ride here</button><p id="place-msg" role="status"></p></div>${PHONE ? `<p class="credits">${document.getElementById('credit')!.textContent}</p>` : ''}`)}
+        ${page('online', 'Ride together', `<p class="note" id="with-how">Ride with friends. One person runs <b>npm run host</b> on their computer and sends the link it prints. Paste it here, or just open it.</p>
+          <form id="with-join"><label>Your name<input id="with-name" maxlength="16" autocomplete="nickname"></label><label>Ride link<input id="with-link" autocomplete="off"></label><button class="primary">Join</button></form>
+          <div id="with-now" hidden><p id="with-state" role="status"></p><div id="with-who"></div><div class="chips" id="with-do"></div></div>`)}
+        ${page('garage', 'Garage', `<div class="list bikes">${BIKES.map((b, i) => `<button type="button" data-bike="${i}"><b>${b.name}</b><span>${b.blurb}</span></button>`).join('')}</div><div class="go"><button type="button" class="primary big" data-garage>Customize</button><span class="left">Paint, parts and riding gear</span></div>`)}
+        ${page('settings', 'Settings', `<div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-to="${k}">${n}</button>`).join('')}</div>
+          ${tab('riding', `<div class="list"><button type="button" data-mode="v3"><b>MAIN PHYSICS</b><span>Hold a side to lean into the turn. You shift, throw your weight and get all the torque. Slides, highsides and loop-outs are yours too</span></button><button type="button" data-mode="v1"><b>REAL/IMPOSSIBLE</b><span>You work the bars and your weight, and nothing holds the bike up unless you turn on help</span></button></div>
+            <div id="s-auto" class="sliders"></div><div data-for="v3"><div id="prefs3" class="sliders"></div></div><div data-for="v1"><div id="prefs" class="sliders"></div></div>
+            <p class="note" data-for="v3">Hold a side and the bike leans into the turn. The rider keeps it up while the tyres grip. Lock the rear, or stay on full gas while leaned over, and it will slide, then throw you off. Lean your body into a turn to go tighter, right up to the edge of grip. ${PHONE ? 'Keep your thumb low on Gas for less of it.' : 'Hold F for half gas.'}</p>
+            <p class="note" data-for="v1">The keys turn the handlebars, and you do the countersteering. At speed, push <b>left</b> to drop the bike <b>right</b>, then push <b>right</b> to catch it and stand it back up. Your feet help below about 9 mph. With balance help off, nothing else holds the bike up but you, so keep making small taps.</p>`)}
+          ${tab('world', '<div id="s-world" class="sliders"></div><div id="traffic" class="sliders"></div>')}
+          ${tab('graphics', `<div class="list looks"><button type="button" data-look="v1"><b>Graphics V1</b><span>The original look, simple and quick</span></button><button type="button" data-look="v2"><b>Graphics V2</b><span>Realistic light, sky, ground, plants and water</span></button><button type="button" data-look="v3"><b>Graphics V3</b><span>A painted world: bold skies, rich colour and soft, round trees</span></button></div><div id="sight" class="sliders"></div><div id="dials" class="sliders" hidden></div>`)}
+          ${tab('camera', '<div id="s-view" class="sliders"></div><div id="lens" class="sliders"></div>')}
+          ${tab('sound', '<div id="sound" class="sliders"></div>')}
+          ${tab('controls', PHONE ? keyList(TOUCH, true) : `<div data-for="v3">${keyList(keys('v3'))}</div><div data-for="v1">${keyList(keys('v1'))}</div>${keyList(PAD)}`)}`)}
+      </div>
+      <footer><p id="m-tip"></p><p id="m-keys"></p></footer>`;
+    const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!, all = (q: string, f: (b: HTMLElement) => void) => this.el.querySelectorAll<HTMLElement>(q).forEach(f), o = cb.options;
+    // ---- getting about
+    all('#m-nav [data-page]', (b) => { const p = b.dataset.page as Page; b.onfocus = () => this.turn(p); b.onclick = () => { this.turn(p); this.enter(PHONE); }; });
+    all('[data-back]', (b) => (b.onclick = () => this.back()));
+    all('[data-to]', (b) => { b.onclick = b.onfocus = () => this.leaf(b.dataset.to!); });
+    $('[data-do=go]').onclick = () => cb.go(); $('#m-restart').onclick = () => cb.restart();
+    const tip = (e: Event) => { const id = (e.target as Element).closest?.('.sliders > *, .pickrow')?.querySelector('[aria-describedby]')?.getAttribute('aria-describedby') ?? (e.target as Element).getAttribute?.('aria-describedby'); $('#m-tip').textContent = id ? (document.getElementById(id)?.textContent ?? '') : ''; };
+    this.el.addEventListener('focusin', tip); this.el.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse' && (e.target as Element).closest('.sliders')) tip(e); });
+    document.addEventListener('keydown', (e) => this.key(e));
+    document.addEventListener('pointerdown', () => this.pad(false));
+    // ---- what the pages do
+    all('[data-start]', (b) => (b.onclick = () => cb.start(b.dataset.start as Start)));
+    all('[data-bike]', (b) => (b.onclick = () => cb.bike(+b.dataset.bike!)));
+    all('[data-mode]', (b) => (b.onclick = () => cb.mode(b.dataset.mode as Mode)));
+    all('[data-look]', (b) => (b.onclick = () => { const l = b.dataset.look as Look; if (l !== lookNow()) { setLook(l); cb.look(); } }));
+    all('[data-garage]', (b) => (b.onclick = () => cb.garage()));
     const name0 = $<HTMLInputElement>('#with-name'), link0 = $<HTMLInputElement>('#with-link'); name0.value = localStorage.getItem('name') ?? '';
     $<HTMLFormElement>('#with-join').onsubmit = (e) => { e.preventDefault(); localStorage.setItem('name', name0.value.trim()); cb.join(link0.value, name0.value.trim()); };
-    this.el.querySelectorAll<HTMLElement>('[data-garage]').forEach((b) => (b.onclick = () => cb.garage()));
-    this.leave = cb.leave; this.visit = cb.visit;
-    const showPrefs = [prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque'])]; this.sync = () => showPrefs.forEach((f) => f()); lensPanel($('#lens')); trafficPanel($('#traffic'), cb.traffic); sightPanel($('#sight'), cb.sight); this.showDials = graphicsPanel($('#dials'), cb.look); this.markLook();
-    const chips = (list: { name: string; lat: number; lon: number }[]) => $('#found').replaceChildren(...list.map((p) => {
-      const b = document.createElement('button');
-      b.textContent = p.name;
-      b.onclick = () => { map.go(p); name = p.name.split(',')[0]; };
-      return b;
-    }));
-    const presets = PLACES.map(([n, lat, lon]) => ({ name: n, lat, lon }));
-    chips(presets);
-    map.go(presets[0]); name = 'Stelvio Pass';
-    $('[data-where=demo]').onclick = () => { $('#places').hidden = true; cb.demo(); };
-    $('[data-where=endless]').onclick = () => { $('#places').hidden = true; cb.endless(); };
-    $('[data-where=hill]').onclick = () => { $('#places').hidden = true; cb.hill(); };
-    $('[data-where=build]').onclick = () => { $('#places').hidden = true; cb.start('build'); };
-    this.own = cb.own; this.hills();
-    $('[data-where=mountain]').onclick = () => { $('#places').hidden = true; cb.mountain(); };
-    $('[data-where=race]').onclick = () => { $('#places').hidden = true; cb.start('race'); };
-    $('[data-where=place]').onclick = () => { $('#places').hidden = false; map.fit(); };
-    this.el.querySelectorAll<HTMLElement>('[data-z]').forEach((b) => (b.onclick = () => map.zoomBy(+b.dataset.z!)));
-    $<HTMLSelectElement>('#size').onchange = (e) => { map.size = +(e.target as HTMLSelectElement).value; map.fit(); };
+    // ---- settings
+    this.shows.push(prefsPanel($('#prefs')), prefsPanel($('#prefs3'), ['torque']),
+      stepper($('#s-auto'), 'pref-auto', 'Gearbox', 'Automatic shifts for you. You can still shift by hand whenever you like.', [[false, 'Manual'], [true, 'Automatic']], () => o.auto, (v) => (o.auto = v)),
+      weatherPanel($('#s-world')), stepper($('#s-world'), 'pref-units', 'Units', 'For speed, distance and height, everywhere in the game.', [[false, 'Miles and feet'], [true, 'Kilometres and metres']], () => o.metric, (v) => { o.metric = v; this.today(); }),
+      stepper($('#s-view'), 'pref-view', 'View', 'You can also change it while riding.', VIEWS.map((v, i) => [i, v.name] as [number, string]), () => o.view, (v) => (o.view = v)),
+      stepper($('#sound'), 'pref-mute', 'Sound', 'Everything: engine, tyres, wind, water and weather.', [[true, 'On'], [false, 'Off']], () => o.sound, (v) => (o.sound = v)), soundPanel($('#sound'), cb.listen));
+    lensPanel($('#lens')); trafficPanel($('#traffic'), cb.traffic); sightPanel($('#sight'), cb.sight); this.showDials = graphicsPanel($('#dials'), cb.look); this.markLook();
+    // ---- real roads
+    let name = ''; const map = (this.map = new MapPicker($<HTMLCanvasElement>('#pick'), () => (name = '')));
+    const chips = (list: { name: string; lat: number; lon: number }[]) => $('#found').replaceChildren(...list.map((p) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.onclick = () => { map.go(p); name = p.name === VERMONT.name ? p.name : p.name.split(',')[0]; }; return b; }));
+    const presets = PLACES.map(([n, lat, lon]) => ({ name: n, lat, lon })); chips(presets); map.go(presets[0]); name = 'Stelvio Pass';
+    $('#again').onclick = () => cb.again();
+    all('[data-z]', (b) => (b.onclick = () => map.zoomBy(+b.dataset.z!)));
+    stepper($('#size'), 'pref-size', 'Area', 'The orange square is downloaded ahead while you ride, and the map keeps loading past its edge.', [4096, 8192, 16384, 24576, 32768].map((n) => [n, `${Math.round(n / 1000)} km`] as [number, string]), () => map.size, (v) => { map.size = v; map.fit(); });
     $<HTMLFormElement>('#find').onsubmit = async (e) => {
       e.preventDefault();
-      const q = $<HTMLInputElement>('#find-q').value.trim();
-      if (!q) return chips(presets);
+      const q = $<HTMLInputElement>('#find-q').value.trim(); if (!q) return chips(presets);
       this.say('Searching');
       try {
         const list = await findPlace(q);
@@ -119,71 +141,123 @@ export class Menu {
         if (list.length) { chips(list); map.go(list[0]); name = list[0].name.split(',')[0]; }
       } catch { this.say('Place search is not answering. You can still drag the map or type coordinates.'); }
     };
-    $('#build').onclick = () => cb.place({ ...map.center, size: map.size, name: name || `${map.center.lat.toFixed(3)}, ${map.center.lon.toFixed(3)}` });
-    this.el.querySelector<HTMLElement>('#go')!.onclick = () => cb.go();
-    this.el.addEventListener('keydown', (e) => { if (e.code === 'Enter' && (e.target === this.el || e.target === document.body)) cb.go(); });
+    $('#build').onclick = () => cb.place({ ...(name === VERMONT.name ? { heading: VERMONT.heading } : {}), ...map.center, size: map.size, name: name || `${map.center.lat.toFixed(3)}, ${map.center.lon.toFixed(3)}` });
+    this.hills(); this.pad(false); setInterval(() => { if (this.open && this.at === 'daily') this.today(); }, 20000);
   }
-  private own = (_: Design) => {};
+
+  // ---------------------------------------------------------- getting about
+  private get nav() { return this.el.querySelector<HTMLElement>('#m-nav')!; }
+  private get now() { return this.el.querySelector<HTMLElement>(`.page[data-page=${this.at}]`)!; }
+  /** Show a page beside the menu. */
+  turn(p: Page) {
+    this.at = p; this.el.dataset.at = p;
+    this.el.querySelectorAll<HTMLElement>('.page').forEach((e) => (e.hidden = e.dataset.page !== p));
+    this.nav.querySelectorAll<HTMLElement>('[data-page]').forEach((b) => (b.dataset.page === p ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+    this.el.querySelector('#m-pages')!.scrollTop = 0;
+    if (p === 'daily') { this.today(); this.cb.daily(); } if (p === 'roads') this.map.fit(); if (p === 'settings') this.leaf(this.tab);
+  }
+  /** Step into the page. On a narrow screen it takes the menu's place. */
+  private enter(quiet = false) {
+    this.el.classList.add('deep'); if (quiet) return;
+    const p = this.now, on = p.querySelector<HTMLElement>('[role=tab].on'), first = on ?? spots(p).find((e) => !e.matches('.back')); first?.focus({ preventScroll: true });
+  }
+  private back() {
+    if (this.el.classList.contains('invited')) return;
+    const here = this.nav.querySelector<HTMLElement>(`[data-page=${this.at}]`)!, inside = this.el.classList.contains('deep') || this.now.contains(document.activeElement);
+    if (inside) { this.el.classList.remove('deep'); here.focus({ preventScroll: true }); } else if (!this.home) this.cb.go();
+  }
+  /** Show one tab of the settings. */
+  private leaf(t: string) {
+    if (t !== this.tab) this.el.querySelector('#m-tip')!.textContent = ''; this.tab = t; this.shows.forEach((f) => f());
+    this.el.querySelectorAll<HTMLElement>('.tab').forEach((e) => (e.hidden = e.dataset.tab !== t));
+    this.el.querySelectorAll<HTMLElement>('[data-to]').forEach((b) => { const on = b.dataset.to === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', `${on}`); });
+  }
+  private move(m: Press) {
+    const shop = document.getElementById('garage')!; if (!shop.hidden) { if (m === 'up' || m === 'down' || m === 'left' || m === 'right') step(shop, m); return; }
+    const a = document.activeElement as HTMLElement | null, p = this.now;
+    if (m === 'prev' || m === 'next') { if (this.at !== 'settings') return; const i = TABS.findIndex(([k]) => k === this.tab), t = TABS[(i + (m === 'next' ? 1 : TABS.length - 1)) % TABS.length][0]; this.el.querySelector<HTMLElement>(`[data-to=${t}]`)!.focus(); return; }
+    if (m !== 'up' && m !== 'down' && m !== 'left' && m !== 'right') return;
+    if (p.contains(a)) { if (!step(p, m) && m === 'left') this.back(); return; }
+    if (m === 'right' && this.nav.contains(a) && a!.dataset.page) return this.enter();
+    if (this.nav.contains(a)) step(this.nav, m); else (this.nav.querySelector<HTMLElement>('[aria-current]') ?? spots(this.nav)[0])?.focus();
+  }
+  /** Keys belong to the menu while it's open, and never reach the bike. */
+  private key(e: KeyboardEvent) {
+    const shop = !document.getElementById('garage')!.hidden, wait = !document.getElementById('loading')!.hidden;
+    if ((!this.open && !shop) || wait || e.metaKey || e.ctrlKey || e.altKey) return;
+    const m = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as Record<string, Press>)[e.code], t = e.target as HTMLElement, typing = t instanceof HTMLInputElement && !['range', 'color', 'checkbox'].includes(t.type);
+    if (shop && !m && !['Enter', 'Space', 'Tab'].includes(e.code)) return; // Esc and I close it
+    e.stopPropagation(); this.pad(false); if (e.defaultPrevented) return; // the map moved itself
+    if (typing && (m === 'left' || m === 'right')) return;
+    if (m) { e.preventDefault(); this.move(m); }
+    else if (e.code === 'Escape' || (e.code === 'Backspace' && !typing)) { e.preventDefault(); this.back(); }
+    else if (e.code === 'KeyP' && !typing && !this.home) this.cb.go();
+    else if (e.code === 'Enter' && (t === document.body || t === this.el)) this.move('down');
+  }
+  /** The same, from a controller. */
+  press(p: Press) {
+    this.pad(true); const shop = document.getElementById('garage')!;
+    if (p === 'ok') { const a = document.activeElement as HTMLElement | null; if (a && a !== document.body) { if (a.matches('.stepper')) step(this.now, 'right'); else a.click(); } else this.move('down'); }
+    else if (!shop.hidden) { if (p === 'back' || p === 'menu') shop.querySelector<HTMLElement>('[data-do=done]')!.click(); else this.move(p); }
+    else if (p === 'back') this.back(); else if (p === 'menu') { if (!this.home) this.cb.go(); } else this.move(p);
+  }
+  private hints = '';
+  private pad(on: boolean) {
+    const k = on ? 'pad' : 'keys'; if (k === this.hints) return; this.hints = k;
+    this.el.querySelector('#m-keys')!.innerHTML = PHONE ? '' : (on ? [['A', 'Select'], ['B', 'Back']] : [['↑ ↓', 'Move'], ['Enter', 'Select'], ['Esc', 'Back']]).map(([c, n]) => `<span><kbd>${c}</kbd>${n}</span>`).join('');
+  }
+
+  // ------------------------------------------------------------- the pages
+  /** The daily challenge, as it stands. Give it a board when times are shared. */
+  today(me = this.me, shared = this.shared) {
+    this.me = me; this.shared = shared; const s = sheet();
+    dailyPage(this.el.querySelector('.page[data-page=daily]')!, this.cb.options.metric, me, shared); this.nav.querySelector('small')!.textContent = `${s.name}, ${s.what.toLowerCase()}`;
+  }
   /** The hills you've saved, ready to ride. */
-  hills() { const l = myHills(); this.el.querySelector<HTMLElement>('#mine')!.hidden = !l.length; this.el.querySelector('#mine .chips')!.replaceChildren(...l.map((d) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = d.name; b.onclick = () => this.own(d); return b; })); }
-  private leave = () => {};
-  private visit = (_: number) => {};
+  hills() { this.el.querySelector('#mine')!.replaceChildren(...myHills().map((d) => { const b = document.createElement('button'), n = document.createElement('b'); b.type = 'button'; n.textContent = d.name; b.append(n); b.onclick = () => this.cb.own(d); return b; })); }
   /** Opened from a ride link: all that's left is a name. */
-  invite(link: string) { this.el.classList.add('invited'); this.el.querySelector<HTMLInputElement>('#with-link')!.value = link; this.el.querySelector('#with-how')!.textContent = "You're invited to a ride. Pick a name and join."; if (!PHONE) this.el.querySelector<HTMLElement>('#with-name')!.focus({ preventScroll: true }); }
+  invite(link: string) { this.el.classList.add('invited', 'deep'); this.turn('online'); this.el.querySelector<HTMLInputElement>('#with-link')!.value = link; this.el.querySelector('#with-how')!.textContent = "You're invited to a ride. Pick a name and join."; if (!PHONE) this.el.querySelector<HTMLElement>('#with-name')!.focus({ preventScroll: true }); }
   /** Who is on the ride. */
   company(g: { on: boolean; connected: boolean; host: boolean; links: string[]; people: { id: number; name: string; host: boolean; here: boolean; colour: string }[] }) {
     const $ = <T extends HTMLElement>(q: string) => this.el.querySelector<T>(q)!, make = (tag: string, text: string) => { const e = document.createElement(tag); e.textContent = text; return e; };
     $('#with-join').hidden = $('#with-how').hidden = g.on; $('#with-now').hidden = !g.on;
-    if (!g.on) return;
+    if (!g.on) { this.shared = undefined; return; }
     this.el.classList.remove('invited');
     $('#with-state').textContent = !g.connected ? 'Connecting' : `${g.people.length ? `Riding with ${g.people.length}` : 'Nobody else is here yet'}. ${g.host ? 'You are the host: wherever you go, everyone goes.' : 'The host picks where to ride.'}`;
     $('#with-who').replaceChildren(...g.people.map((p) => {
       const row = make('div', ''), d = make('i', ''); d.style.background = p.colour; row.append(d, make('span', `${p.name}${p.host ? ', host' : ''}${p.here ? '' : ', riding somewhere else'}`));
-      if (p.here) { const b = make('button', 'Ride to them') as HTMLButtonElement; b.type = 'button'; b.onclick = () => this.visit(p.id); row.append(b); }
+      if (p.here) { const b = make('button', 'Ride to them') as HTMLButtonElement; b.type = 'button'; b.onclick = () => this.cb.visit(p.id); row.append(b); }
       return row;
     }));
     const copy = g.links.map((l) => { const b = make('button', `Copy link: ${new URL(l).host}`) as HTMLButtonElement; b.type = 'button'; b.onclick = () => { void this.copy(l, b); }; return b; }), out = make('button', 'Leave the ride') as HTMLButtonElement;
-    out.type = 'button'; out.onclick = () => this.leave(); $('#with-do').replaceChildren(...copy, out);
+    out.type = 'button'; out.onclick = () => this.cb.leave(); $('#with-do').replaceChildren(...copy, out);
   }
   private async copy(l: string, b: HTMLButtonElement) { try { await navigator.clipboard.writeText(l); b.textContent = 'Copied. Send it to your friends'; } catch { prompt('Copy this link', l); } }
-  /** Ask where to ride, offering the last real place again if there was one. */
-  ask(last?: { name: string; lat: number; lon: number }) {
-    const $ = (q: string) => this.el.querySelector<HTMLElement>(q)!;
-    this.show(true);
-    this.el.classList.add('asking'); $('#places').hidden = false; $('#build').textContent = 'Ride here';
-    $('#again').hidden = !last;
-    if (last) $('#again').textContent = `Back to ${last.name}`;
-    this.map.fit(); if (!PHONE) $('#find-q').focus({ preventScroll: true }); // it would pop the keyboard up
-  }
+  /** The last real place ridden, offered again. */
+  last(p?: { name: string }) { const b = this.el.querySelector<HTMLElement>('#again')!; b.hidden = !p; if (p) b.textContent = `Back to ${p.name}`; }
+
   show(on: boolean) {
-    if (this.asking) {
-      this.el.classList.remove('asking'); this.el.scrollTop = 0;
-      this.el.querySelector<HTMLElement>('#places')!.hidden = true; this.el.querySelector('#build')!.textContent = 'Load the orange square';
-    }
-    this.el.hidden = !on;
-    if (on) this.el.querySelector<HTMLElement>('#go')!.focus({ preventScroll: true });
-    else (document.activeElement as HTMLElement | null)?.blur();
+    this.el.hidden = !on; if (!on) { this.home = false; (document.activeElement as HTMLElement | null)?.blur(); return; }
+    this.el.classList.toggle('paused', !this.home); if (!this.el.classList.contains('invited')) this.el.classList.remove('deep');
+    this.shows.forEach((f) => f()); this.turn(this.at);
+    if (!PHONE) this.nav.querySelector<HTMLElement>(this.home ? '[data-page=daily]' : '[data-do=go]')!.focus({ preventScroll: true });
   }
   /** Progress or a problem, next to the map. */
   say(s: string) { this.el.querySelector('#place-msg')!.textContent = s; }
-  busy(on: boolean) { this.el.querySelectorAll<HTMLButtonElement>('#build, #go, #again, #full, [data-where], [data-start]').forEach((b) => (b.disabled = on)); }
-  /** Show which world is loaded. */
-  markWorld(kind: 'demo' | 'mountain' | 'endless' | 'place' | 'hill', place?: string) {
-    this.el.querySelectorAll<HTMLElement>('[data-where]').forEach((b) => b.classList.toggle('on', b.dataset.where === kind));
-    this.el.querySelector('#place-now')!.textContent = place ?? 'Anywhere on Earth: real roads, hills, forests, fields and towns, read from maps and satellite images';
+  /** Where you are, and what starting again means there. */
+  markWorld(kind: Start | 'place', name: string, again: string) {
+    this.el.querySelectorAll<HTMLElement>('.tile').forEach((b) => b.classList.toggle('on', b.dataset.start === kind));
+    this.el.querySelector('#m-where')!.textContent = name; this.el.querySelector('#m-restart')!.textContent = again;
   }
   /** Show which way of riding is on, and its controls. */
   markMode(m: Mode) {
     this.el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); });
-    for (const k of ['v1', 'v3']) this.el.querySelector<HTMLElement>(`#${k}-help`)!.hidden = k !== m;
-    this.sync();
+    this.el.querySelectorAll<HTMLElement>('[data-for]').forEach((e) => (e.hidden = e.dataset.for !== m)); this.shows.forEach((f) => f());
   }
-  /** Show which graphics are on, and V2's sliders with them. */
+  /** Show which graphics are on, and their sliders with them. */
   markLook() {
     this.el.querySelectorAll<HTMLElement>('[data-look]').forEach((b) => { const on = b.dataset.look === lookNow(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); });
     this.el.querySelector<HTMLElement>('#dials')!.hidden = !GFX.on; this.showDials();
   }
-  mark(bike: number) {
-    this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => b.classList.toggle('on', +b.dataset.bike! === bike));
-  }
+  mark(bike: number) { this.el.querySelectorAll<HTMLElement>('[data-bike]').forEach((b) => { const on = +b.dataset.bike! === bike; b.classList.toggle('on', on); b.setAttribute('aria-pressed', `${on}`); }); }
 }

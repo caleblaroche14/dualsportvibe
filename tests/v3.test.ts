@@ -44,4 +44,7 @@ describe.each([0, 1, 2])('V3, bike %i', (bike) => {
   });
 });
 it('loops out when you sit too far back on the gas', () => { for (const bike of [0, 1, 2]) { const { b, run } = sim(bike); run(4, { w: 1, back: 1 }); expect(b.crashed).toBe('Looped out'); } });
-it('highsides when a sliding tyre bites again on the gas', () => { const { b, run, go } = sim(2); go(16); run(1, { d: 1 }); run(0.3, { d: 1, space: 1 }); run(2, { w: 1 }); expect(b.crashed).toBe('Highside'); });
+it.each([16, 18, 20, 24])('from %i m/s: highsides when a tyre that slid for a moment bites again on the gas, lowsides when it slid too far', (v) => {
+  const slide = (hold: number) => { const { b, run, go } = sim(2); go(v); run(1, { d: 1 }); run(hold, { d: 1, space: 1 }); run(2, { w: 1 }); return b.crashed; };
+  expect(slide(0.2)).toBe('Highside'); expect(slide(0.6)).toBe('Lowside');
+});

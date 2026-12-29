@@ -108,7 +108,7 @@ const drz400s: BikeSpec = {
   },
   engine: {
     torque: [[0, 8], [1000, 18], [2000, 26], [3000, 31], [4000, 34.5], [5000, 37], [6000, 39], [6600, 39.2], [7500, 37], [8500, 32.5], [9500, 26], [10500, 17]],
-    idle: 1500, redline: 9500, limiter: 10200, inertia: 0.018, cc: 398, suck: 0.38, clutchNm: 95, shaft: 0.003, cush: 6000, cushC: 20, slack: 0.022,
+    idle: 1500, redline: 9500, limiter: 10200, inertia: 0.018, cc: 398, suck: 1.1, clutchNm: 95, shaft: 0.003, cush: 6000, cushC: 20, slack: 0.022,
     primary: 2.96, final: 2.933, gears: [2.285, 1.733, 1.375, 1.09, 0.863], efficiency: 0.87,
   },
   rider: { mass: 76, pos: [0.56, 1.18] },
@@ -142,7 +142,7 @@ const crf300l: BikeSpec = {
   },
   engine: {
     torque: [[0, 5], [1000, 12], [2000, 18], [3000, 21.5], [4000, 23.8], [5000, 25.4], [6500, 26.6], [7500, 25.2], [8500, 22.9], [9500, 18.5], [10500, 13]],
-    idle: 1450, redline: 9700, limiter: 10500, inertia: 0.0125, cc: 286, suck: 0.38, clutchNm: 70, backNm: 24, shaft: 0.0025, cush: 5000, cushC: 18, slack: 0.022,
+    idle: 1450, redline: 9700, limiter: 10500, inertia: 0.0125, cc: 286, suck: 1, clutchNm: 70, backNm: 24, shaft: 0.0025, cush: 5000, cushC: 18, slack: 0.022,
     primary: 2.807, final: 2.857, gears: [3.416, 2.25, 1.65, 1.35, 1.115, 0.925], efficiency: 0.87,
   },
   rider: { mass: 76, pos: [0.55, 1.13] },
@@ -177,7 +177,7 @@ const ss1200r: BikeSpec = {
   },
   engine: {
     torque: [[0, 30], [1000, 62], [2000, 84], [3000, 98], [4000, 108], [5000, 116], [6000, 123], [7500, 132], [8500, 137], [9500, 135], [10500, 130], [11500, 120], [12500, 98]],
-    idle: 1200, redline: 11500, limiter: 12000, inertia: 0.035, cc: 1199, suck: 0, clutchNm: 260, backNm: 85, shaft: 0.007, cush: 11000, cushC: 26, slack: 0.014,
+    idle: 1200, redline: 11500, limiter: 12000, inertia: 0.035, cc: 1199, suck: 0.4, clutchNm: 260, backNm: 85, shaft: 0.007, cush: 11000, cushC: 26, slack: 0.014,
     primary: 1.6, final: 2.45, gears: [2.6, 1.95, 1.56, 1.32, 1.16, 1.04], efficiency: 0.92,
   },
   rider: { mass: 76, pos: [0.6, 1.02] },

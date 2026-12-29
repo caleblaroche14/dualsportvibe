@@ -35,7 +35,7 @@ interface Joint {
   /** Muscle: spring toward `rest` while conscious (N m/rad). */
   muscle: number; rest: Quaternion;
   region: Region;
-  force: number; moment: number; pull: Vector3;
+  force: number; moment: number; pull: Vector3; /** Torque on the child from the end of the range, world (N m). */ turn: Vector3;
   /** Stiffness at the end of the range (N m/rad). */
   stop: number;
   /** Extra range so a riding pose never starts past a limit; fades away. [swing or hinge, twist] */
@@ -53,6 +53,8 @@ export interface Hull {
 /** Joint positions in world space to start from. */
 export interface StartPose { hip: Vector3; chest: Vector3; right: Vector3; hands: [Vector3, Vector3]; feet: [Vector3, Vector3] }
 
+/** How far armour, muscle and helmet liner squash before they're working fully (m). */
+const PAD = 0.022;
 const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 const G = 9.81;
 const rotZ = (a: number) => new Quaternion().setFromAxisAngle(V(0, 0, 1), a);
@@ -66,6 +68,8 @@ export class Ragdoll {
   tone = 1;
   resting = false;
   private still = 0;
+  /** 0..1, how much the rider is reaching out to break the fall. */
+  private brace = 0;
   private balls: Ball[] = [];
   private pairs: [Ball, Ball][] = [];
 
@@ -78,16 +82,16 @@ export class Ragdoll {
       this.bodies.push({ x: V(), q: new Quaternion(), v: V(), w: V(), m, inv: V(1 / I.x, 1 / I.y, 1 / I.z), px: V(), pq: new Quaternion(), f: V(), t: V() });
     }
     const joint = (a: Part, b: Part, ra: Vector3, rb: Vector3, region: Region, o: { mid?: number; hinge?: [number, number]; cone?: number; twist?: number; muscle: number; rest?: number }) =>
-      this.joints.push({ a: P[a], b: P[b], ra, rb, mid: rotZ(o.mid ?? 0), hinge: o.hinge, cone: o.cone ?? 0, twist: o.twist ?? 0, muscle: o.muscle, rest: rotZ(o.rest ?? o.mid ?? 0), region, force: 0, moment: 0, pull: V(), stop: region === 'neck' ? 150 : 700, slack: [-1, -1] });
-    joint('pelvis', 'chest', V(0, 0.1, 0), V(0, -0.17, 0), 'back', { mid: -0.25, cone: 0.6, twist: 0.5, muscle: 90 });
-    joint('chest', 'head', V(0.03, 0.25, 0), V(-0.04, -0.15, 0), 'neck', { mid: 0, cone: 0.8, twist: 1.0, muscle: 22 });
+      this.joints.push({ a: P[a], b: P[b], ra, rb, mid: rotZ(o.mid ?? 0), hinge: o.hinge, cone: o.cone ?? 0, twist: o.twist ?? 0, muscle: o.muscle, rest: rotZ(o.rest ?? o.mid ?? 0), region, force: 0, moment: 0, pull: V(), turn: V(), stop: region === 'neck' ? 150 : 700, slack: [-1, -1] });
+    joint('pelvis', 'chest', V(0, 0.1, 0), V(0, -0.17, 0), 'spine', { mid: -0.25, cone: 0.6, twist: 0.5, muscle: 90 });
+    joint('chest', 'head', V(0.03, 0.25, 0), V(-0.04, -0.15, 0), 'neck', { mid: -0.3, cone: 1.0, twist: 1.1, muscle: 22, rest: 0 });
     for (const [s, z] of [['L', -1], ['R', 1]] as const) {
       const u = LIMB.upper / 2, f = LIMB.fore / 2, t = LIMB.thigh / 2, k = LIMB.shin / 2;
       joint('chest', `upper${s}`, V(0, 0.2, 0.185 * z), V(0, u, 0), `shoulder${s}`, { mid: 0.9, cone: 1.75, twist: 1.7, muscle: 22, rest: 0.8 });
-      joint(`upper${s}`, `fore${s}`, V(0, -u, 0), V(0, f, 0), `arm${s}`, { hinge: [0.05, 2.5], muscle: 14, rest: 1.2 });
-      joint('pelvis', `thigh${s}`, V(0, -0.04, 0.1 * z), V(0, t, 0), 'pelvis', { mid: 0.75, cone: 1.25, twist: 0.7, muscle: 55, rest: 0.8 });
+      joint(`upper${s}`, `fore${s}`, V(0, -u, 0), V(0, f, 0), `elbow${s}`, { hinge: [0.05, 2.5], muscle: 14, rest: 1.2 });
+      joint('pelvis', `thigh${s}`, V(0, -0.04, 0.1 * z), V(0, t, 0), `hip${s}`, { mid: 0.75, cone: 1.25, twist: 0.7, muscle: 55, rest: 0.8 });
       joint(`thigh${s}`, `shin${s}`, V(0, -t, 0), V(0, k, 0), `knee${s}`, { hinge: [-2.4, -0.03], muscle: 32, rest: -1.0 });
-      joint(`shin${s}`, `foot${s}`, V(0, -k, 0), V(-0.05, 0.055, 0), `foot${s}`, { cone: 0.55, twist: 0.4, muscle: 10 });
+      joint(`shin${s}`, `foot${s}`, V(0, -k, 0), V(-0.05, 0.055, 0), `ankle${s}`, { cone: 0.55, twist: 0.4, muscle: 10 });
     }
     this.shape(start);
     for (const b of this.bodies) { b.v.copy(_a.copy(b.x).sub(about)).cross(spin).negate().add(vel); b.w.copy(spin); }
@@ -98,20 +102,21 @@ export class Ragdoll {
       this.balls.push(o); return o;
     };
     const head = ball('head', V(), 0.145, 'head', 170000);
-    ball('head', V(0.07, -0.07, 0), 0.085, 'head', 120000);
-    const torso = [ball('chest', V(0.03, 0.02, -0.07), 0.12, 'chest', 65000), ball('chest', V(0.03, 0.02, 0.07), 0.12, 'chest', 65000), ball('chest', V(0.02, -0.15, 0), 0.115, 'chest', 50000)];
-    ball('chest', V(-0.03, 0.08, 0), 0.12, 'back', 80000);
-    ball('pelvis', V(0, -0.02, -0.07), 0.125, 'pelvis', 80000); ball('pelvis', V(0, -0.02, 0.07), 0.125, 'pelvis', 80000);
+    ball('head', V(0.07, -0.07, 0), 0.085, 'jaw', 120000);
+    const torso = [ball('chest', V(0.03, 0.02, -0.07), 0.12, 'ribsL', 32000), ball('chest', V(0.03, 0.02, 0.07), 0.12, 'ribsR', 32000), ball('chest', V(0.02, -0.15, 0), 0.115, 'belly', 25000)];
+    ball('chest', V(-0.03, 0.08, 0), 0.12, 'back', 50000); ball('chest', V(-0.035, -0.12, 0), 0.11, 'spine', 50000);
+    ball('pelvis', V(0, -0.02, -0.07), 0.125, 'hipL', 80000); ball('pelvis', V(0, -0.02, 0.07), 0.125, 'hipR', 80000); ball('pelvis', V(-0.065, -0.075, 0), 0.085, 'tail', 60000);
     const knees: Ball[] = [];
     for (const [s, z] of [['L', -1], ['R', 1]] as const) {
-      ball('chest', V(0, 0.18, 0.165 * z), 0.072, `shoulder${s}`, 75000);
-      ball(`upper${s}`, V(0, -LIMB.upper / 2, 0), 0.046, `arm${s}`, 60000);
-      const hand = ball(`fore${s}`, V(0, -0.19, 0), 0.045, `hand${s}`, 45000);
+      ball('chest', V(0, 0.18, 0.165 * z), 0.072, `shoulder${s}`, 40000);
+      ball(`upper${s}`, V(0, -LIMB.upper / 2, 0), 0.046, `elbow${s}`, 60000);
+      ball(`upper${s}`, V(0, 0, 0), 0.044, `arm${s}`, 40000); ball(`fore${s}`, V(0, -0.02, 0), 0.04, `forearm${s}`, 40000);
+      const hand = ball(`fore${s}`, V(0, -0.19, 0), 0.045, `wrist${s}`, 38000);
       ball(`thigh${s}`, V(0, 0, 0), 0.085, `thigh${s}`, 60000);
       const knee = ball(`thigh${s}`, V(0, -LIMB.thigh / 2, 0), 0.066, `knee${s}`, 70000);
       ball(`shin${s}`, V(0, -0.02, 0), 0.055, `shin${s}`, 65000);
       const toe = ball(`foot${s}`, V(0.1, -0.025, 0), 0.035, `foot${s}`, 40000);
-      ball(`foot${s}`, V(-0.08, -0.02, 0), 0.042, `foot${s}`, 45000);
+      ball(`foot${s}`, V(-0.08, -0.02, 0), 0.042, `ankle${s}`, 45000);
       for (const t of [...torso, head]) { this.pairs.push([hand, t], [knee, t], [toe, t]); }
       knees.push(knee);
     }
@@ -172,7 +177,7 @@ export class Ragdoll {
       b.x.addScaledVector(b.v, h);
       turn(b.q, b.w, h);
     }
-    for (const j of this.joints) { j.moment = 0; j.pull.set(0, 0, 0); }
+    for (const j of this.joints) { j.moment = 0; j.pull.set(0, 0, 0); j.turn.set(0, 0, 0); }
     for (let n = 0; n < 3; n++) for (const j of this.joints) this.pin(j, h);
     for (const j of this.joints) { j.force = j.pull.length(); this.limit(j, h); }
     for (const b of bs) {
@@ -187,8 +192,11 @@ export class Ragdoll {
       if (s < 1e-5) continue;
       const n = _n.copy(rel).divideScalar(s), wa = this.spinMass(a, n), wb = this.spinMass(b, n), p = (s * drag) / (wa + wb);
       a.w.add(this.invI(a, _b.copy(n).multiplyScalar(p), _c)); b.w.sub(this.invI(b, _b.copy(n).multiplyScalar(p), _c));
-      this.log.joint(j.region, j.force, j.moment, h);
+      if (j.region !== 'neck') this.log.joint(j.region, j.moment, h);
     }
+    // What the neck feels, along it and in each way it can bend.
+    const nk = this.joints[1], cq = _qi.copy(bs[nk.a].q).conjugate(), pl = _a.copy(nk.pull).applyQuaternion(cq), tn = _b.copy(nk.turn).applyQuaternion(cq);
+    this.log.neck(pl.y, -tn.z, tn.x, tn.y, h);
     // Knocked-out riders go limp; everyone relaxes once the tumble is over.
     this.log.head(_a.copy(head.v).sub(hv).divideScalar(h).addScaledVector(UP, G).length() / G, h);
     const floor = this.log.out ? 0 : clamp(1.4 - this.time * 0.35, 0.25, 1);
@@ -222,10 +230,11 @@ export class Ragdoll {
   }
 
   /** Rotate the pair by `angle` about the world axis n, shared by inertia. Soft: `k` N m/rad. */
-  private twistBack(a: Body, b: Body, n: Vector3, angle: number, k: number, h: number) {
+  private twistBack(a: Body, b: Body, n: Vector3, angle: number, k: number, h: number, felt?: Vector3) {
     k *= 1 + (angle / 0.25) ** 2; // ligaments tighten the further they stretch
     const p = angle / (this.spinMass(a, n) + this.spinMass(b, n) + 1 / (k * h * h));
     turn(a.q, this.invI(a, n, _c), p); turn(b.q, this.invI(b, n, _c), -p);
+    felt?.addScaledVector(n, -p / (h * h));
     return Math.abs(p) / (h * h);
   }
 
@@ -253,17 +262,21 @@ export class Ragdoll {
     const tw = _q3.set(0, r.y, 0, r.w), tl = Math.hypot(r.y, r.w) || 1; tw.set(0, r.y / tl, 0, r.w / tl);
     const twist = 2 * Math.atan2(tw.y, tw.w), sw = r.multiply(tw.conjugate()), sl = Math.hypot(sw.x, sw.y, sw.z), swing = 2 * Math.atan2(sl, Math.abs(sw.w));
     const wide = this.past(j, 0, Math.max(0, swing - j.cone), h), turned = this.past(j, 1, Math.sign(twist) * Math.max(0, Math.abs(twist) - j.twist), h);
-    if (wide && sl > 1e-6) j.moment += this.twistBack(a, b, _n.set(sw.x, sw.y, sw.z).multiplyScalar((sw.w < 0 ? -1 : 1) / sl).applyQuaternion(frame), wide, j.stop, h);
-    if (turned) j.moment += this.twistBack(a, b, _n.set(0, 1, 0).applyQuaternion(b.q), turned, j.stop * 0.6, h);
+    if (wide && sl > 1e-6) j.moment += this.twistBack(a, b, _n.set(sw.x, sw.y, sw.z).multiplyScalar((sw.w < 0 ? -1 : 1) / sl).applyQuaternion(frame), wide, j.stop, h, j.turn);
+    if (turned) j.moment += this.twistBack(a, b, _n.set(0, 1, 0).applyQuaternion(b.q), turned, j.stop * 0.6, h, j.turn);
   }
 
   /** A braced rider curls up: weak springs toward a tucked pose. */
   private muscles() {
     if (this.tone < 0.02) return;
+    // Going down face or head first, arms go out in front of the helmet and the chin tucks in.
+    const c = this.bodies[P.chest], up = _u.set(0, 1, 0).applyQuaternion(c.q), nose = _w.set(1, 0, 0).applyQuaternion(c.q);
+    const want = this.log.out ? 0 : clamp(0.75 - up.y - Math.max(0, nose.y) * 1.2, 0, 1) * clamp((this.time - 0.12) * 6, 0, 1) * clamp(c.v.length() / 2, 0, 1); this.brace += (want - this.brace) * 0.02;
     for (const j of this.joints) {
       const a = this.bodies[j.a], b = this.bodies[j.b];
-      const e = _q.copy(a.q).multiply(j.rest).multiply(_q2.copy(b.q).conjugate()); // from where it is to where it wants to be
-      const t = _a.set(e.x, e.y, e.z).multiplyScalar((e.w < 0 ? -2 : 2) * j.muscle * this.tone);
+      const arm = j.region.startsWith('shoulder') ? 1 : j.region.startsWith('elbow') ? 2 : j.region === 'neck' ? 3 : 0, by = arm ? this.brace : 0;
+      const e = _q.copy(a.q).multiply(by > 0.01 ? _q3.copy(j.rest).slerp(CATCH[arm], by) : j.rest).multiply(_q2.copy(b.q).conjugate()); // from where it is to where it wants to be
+      const t = _a.set(e.x, e.y, e.z).multiplyScalar((e.w < 0 ? -2 : 2) * j.muscle * (1 + by * 3) * this.tone);
       b.t.add(t); a.t.sub(t);
     }
   }
@@ -306,7 +319,7 @@ export class Ragdoll {
 
   /** Spring, damper and friction at one contact. Returns the energy scrubbed off (J). */
   private push(o: Ball, b: Body, r: Vector3, n: Vector3, v: Vector3, depth: number, give: number, mu: number, h: number, hull?: Hull) {
-    const vn = v.dot(n), fn = Math.max(0, o.k * give * depth - o.c * Math.sqrt(give) * vn);
+    const vn = v.dot(n), fn = Math.max(0, o.k * give * depth - o.c * Math.sqrt(give) * Math.min(1, depth / PAD) * vn); // padding and flesh only push back once they're squashed
     if (!fn) return 0;
     const vt = v.addScaledVector(n, -vn), s = vt.length(), ft = Math.min(mu * fn, (0.45 * o.mEff * s) / h);
     const f = _f.copy(n).multiplyScalar(fn); if (s > 1e-4) f.addScaledVector(vt, -ft / s);
@@ -344,6 +357,8 @@ function turn(q: Quaternion, v: Vector3, s: number) {
   q.set(a + x * d + y * c - z * b, b + y * d + z * a - x * c, c + z * d + x * b - y * a, d - x * a - y * b - z * c).normalize();
 }
 
+/** Where shoulder, elbow and neck go to break a fall. */
+const CATCH = [rotZ(0), rotZ(2.35), rotZ(0.75), rotZ(-0.6)];
 const _hit = [0, 0, 0, 0];
 const UP = V(0, 1, 0), _m = new Matrix4();
 const _a = V(), _b = V(), _c = V(), _d = V(), _f = V(), _n = V(), _p = V(), _r = V(), _s = V(), _u = V(), _v = V(), _w = V(), _ra = V(), _rb = V(), _hv = V(), _hp = V();

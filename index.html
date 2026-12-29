@@ -6,12 +6,13 @@
     <title>Dual Sport</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%23c9862b' stroke-width='6' stroke-dasharray='4 2.2'/></svg>" />
     <link rel="stylesheet" href="/src/ui/style.css" />
+    <link rel="stylesheet" href="/src/ui/menu.css" />
   </head>
   <body>
     <canvas id="view"></canvas>
     <div id="hud" hidden>
       <div id="status"></div>
-      <div id="quick"><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-swap"><span id="hud-mode"></span> <kbd>H</kbd></button><button type="button" id="hud-hill" hidden><span>New hill</span> <kbd>Enter</kbd></button><button type="button" id="hud-garage">Garage <kbd>I</kbd></button><button type="button" id="hud-race" hidden>Daily race <kbd>O</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
+      <div id="quick"><button type="button" id="hud-menu">Menu <kbd>Esc</kbd></button><button type="button" id="hud-road">Back to road <kbd>R</kbd></button><button type="button" id="hud-hill" hidden><span>New hill</span> <kbd>Enter</kbd></button><button type="button" id="hud-flip" hidden><span>Ride down</span> <kbd>1</kbd></button><button type="button" id="hud-race" hidden>Summit Drop <kbd>O</kbd></button><button type="button" id="hud-camera"><span id="hud-view"></span> <kbd>V</kbd></button></div>
       <canvas id="minimap" role="button" title="Open the map (K)" aria-label="Mini map. Click or press K for the full map"></canvas>
       <div id="race" hidden><div class="clock"><time></time><span class="gap"></span></div><p></p><ol></ol></div>
       <canvas id="body-gauge"></canvas>
@@ -30,7 +31,8 @@
     <aside id="editor" hidden></aside>
     <aside id="builder" hidden aria-label="Hill builder"></aside>
     <aside id="garage" hidden aria-label="Garage"></aside>
-    <main id="menu"></main>
+    <main id="menu" hidden></main>
+    <div id="loading" role="status"><strong>Dual Sport</strong><span>Starting up</span><i></i></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

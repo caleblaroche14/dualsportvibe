@@ -1,5 +1,4 @@
 import { PHONE } from '../phone';
-import { MODES, type Mode } from './modes';
 import type { Motorcycle } from '../physics/motorcycle';
 import type { RiderInput } from '../physics/rider';
 import { InjuryPanel } from './injuryPanel';
@@ -29,8 +28,7 @@ export class Hud {
   }
   toggleTelemetry() { this.tele.hidden = !this.tele.hidden; }
 
-  setStatus(bike: string, auto: boolean, mode: Mode) {
-    document.getElementById('hud-mode')!.textContent = `Riding: ${MODES[mode]}`;
+  setStatus(bike: string, auto: boolean) {
     this.status.innerHTML = `<b></b><span></span><span id="where"></span>`;
     this.where = '';
     this.status.children[0].textContent = bike;

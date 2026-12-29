@@ -1,5 +1,6 @@
 import { DETAIL_RANGE, from, GFX, SIGHT, VIEW_RANGE, type Dials } from '../graphics/settings';
 import { pickWeather, SKIES, WEATHER, type Choice } from '../graphics/weather';
+import { HEAR, type Listening } from '../audio/space';
 import { LENS } from '../render/cameras';
 import { HELP, NO_HELP, type Help } from '../physics/rider';
 
@@ -51,6 +52,22 @@ export function lensPanel(el: HTMLElement) {
   show();
 }
 
+/** A setting with a few named choices, stepped through with arrows. Returns a function that shows the current one again. */
+export function stepper<T extends string | number | boolean>(el: HTMLElement, id: string, label: string, note: string, list: [T, string][], get: () => T, set: (v: T) => void) {
+  const at = () => Math.max(0, list.findIndex(([v]) => v === get())), row = document.createElement('div'); row.className = 'pickrow';
+  row.innerHTML = `<span id="${id}-label">${label}</span><div class="stepper" id="${id}" tabindex="0" role="slider" aria-labelledby="${id}-label" aria-describedby="${id}-note" aria-valuemin="1" aria-valuemax="${list.length}"><button type="button" tabindex="-1" data-by="-1" aria-label="Previous">‹</button><output></output><button type="button" tabindex="-1" data-by="1" aria-label="Next">›</button></div><p id="${id}-note">${note}</p>`;
+  const box = row.querySelector<HTMLElement>('.stepper')!, show = () => { box.querySelector('output')!.textContent = list[at()][1]; box.setAttribute('aria-valuenow', `${at() + 1}`); box.setAttribute('aria-valuetext', list[at()][1]); };
+  row.querySelectorAll<HTMLElement>('[data-by]').forEach((b) => (b.onclick = () => { set(list[(at() + +b.dataset.by! + list.length) % list.length][0]); show(); }));
+  el.append(row); show(); return show;
+}
+
+/** What you listen on, which decides how sounds are placed around you. */
+export const soundPanel = (el: HTMLElement, changed: (on: Listening) => void) =>
+  stepper<Listening>(el, 'pref-sound', 'Listening on', 'Headphones: sounds come from all around you, including behind, above and below. Speakers: left and right only, and duller when behind you.', [['headphones', 'Headphones'], ['speakers', 'Speakers']], () => HEAR.on, changed);
+/** The sky, in Graphics V2 and V3. */
+export const weatherPanel = (el: HTMLElement) =>
+  stepper<Choice>(el, 'pref-weather', 'Weather', 'Needs Graphics V2 or V3. Only changes how it looks and sounds: wet ground grips the same as dry.', [['auto', 'Changes by itself'], ...(Object.entries(SKIES) as [Choice, string][])], () => WEATHER.choice, pickWeather);
+
 export const TRAFFIC = { level: 0.4 };
 /** How many cars there are. */
 export function trafficPanel(el: HTMLElement, changed: () => void) {
@@ -86,8 +103,7 @@ const DIALS: { key: keyof Dials | 'all'; label: string; note?: string }[] = [
 ];
 /** Sliders for Graphics V2 and V3. Returns a function that shows the current values again. */
 export function graphicsPanel(el: HTMLElement, changed: () => void) {
-  el.innerHTML = `<label for="gfx-weather">Weather</label><select id="gfx-weather" aria-describedby="gfx-weather-note"><option value="auto">Changes by itself</option>${Object.entries(SKIES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><output></output><p id="gfx-weather-note">Only changes how it looks and sounds. Wet ground grips the same as dry.</p>` + DIALS.map((d) => `<label for="gfx-${d.key}">${d.label}</label><input id="gfx-${d.key}" type="range" min="0" max="1" step="0.05"${d.note ? ` aria-describedby="gfx-${d.key}-note"` : ''}><output for="gfx-${d.key}"></output>${d.note ? `<p id="gfx-${d.key}-note">${d.note}</p>` : ''}`).join('');
-  const sky = el.querySelector('select')!; sky.value = WEATHER.choice; sky.onchange = () => pickWeather(sky.value as Choice);
+  el.innerHTML = DIALS.map((d) => `<label for="gfx-${d.key}">${d.label}</label><input id="gfx-${d.key}" type="range" min="0" max="1" step="0.05"${d.note ? ` aria-describedby="gfx-${d.key}-note"` : ''}><output for="gfx-${d.key}"></output>${d.note ? `<p id="gfx-${d.key}-note">${d.note}</p>` : ''}`).join('');
   let wait = 0;
   const show = () => DIALS.forEach(({ key }) => {
     const v = key === 'all' ? GFX.all : GFX.dials[key], text = v > 0 ? (v === 1 ? 'Max' : `${Math.round(v * 100)}%`) : key === 'ao' || key === 'glow' || key === 'shadows' ? 'Off' : 'Min', input = el.querySelector<HTMLInputElement>(`#gfx-${key}`)!;

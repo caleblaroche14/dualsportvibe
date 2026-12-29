@@ -21,12 +21,15 @@ export function enter(top: Result[], r: Result, most = 50): Result[] {
 }
 export function readBoard(o: any): Board | undefined {
   if (typeof o?.day !== 'string' || typeof o.course !== 'string' || !Array.isArray(o.top)) return undefined;
-  return { day: o.day.slice(0, 10), course: o.course.slice(0, 40), top: o.top.slice(0, 50).map((r: any) => readResult(r, undefined, isHill(o.course) ? 8 : 45)).filter(Boolean) };
+  return { day: o.day.slice(0, 10), course: o.course.slice(0, 40), top: o.top.slice(0, 50).map((r: any) => readResult(r, undefined, least(o.course))).filter(Boolean) };
 }
 
-/** Random hills are short, and their times are kept apart from the daily race's. */
+/** Hills are short. The quickest anyone could honestly be (s). */
+export const least = (course: string) => (isHill(course) || isDaily(course) ? 8 : 45);
+const isDaily = (course: string) => course.startsWith('daily-');
+/** Random hills' times are kept apart from the daily challenge's and Summit Drop's. */
 const isHill = (course: string) => course.startsWith('hill-'), /** A hill someone built keeps its times for good, one shelf each. */
-isOwn = (course: string) => course.startsWith('hill-own-'), shelf = (course: string) => (isOwn(course) ? `races-${course}` : isHill(course) ? 'races-hill' : 'races');
+isOwn = (course: string) => course.startsWith('hill-own-'), shelf = (course: string) => (isDaily(course) ? 'races-daily' : isOwn(course) ? `races-${course}` : isHill(course) ? (course.endsWith('-down') ? 'races-hill-down' : 'races-hill') : 'races');
 /** Today's times ridden alone, kept in this browser. */
 export function loadOwn(course: string): Board {
   try { const b = readBoard(JSON.parse(localStorage.getItem(shelf(course)) ?? 'null')); if (b && b.course === course && (isOwn(course) || b.day === today())) return { ...b, day: today() }; } catch { /* start again */ }
@@ -34,7 +37,7 @@ export function loadOwn(course: string): Board {
 }
 export const saveOwn = (b: Board) => localStorage.setItem(shelf(b.course), JSON.stringify(b));
 
-const SHORT = ['DR-Z', 'CRF', '1200R'];
+export const SHORT = ['DR-Z', 'CRF', '1200R'];
 /** The race's clock and leaderboard, across the top of the screen. */
 export class RaceHud {
   private el = document.getElementById('race')!;

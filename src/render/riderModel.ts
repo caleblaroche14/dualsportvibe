@@ -9,13 +9,18 @@ const V = () => new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Rider posed by IK from the physics point mass: hips and chest follow it, hands and feet stay on the bike. */
+/** In first person the rider is drawn sitting further back, and swings less fore and aft, so the bars stay in sight over any lean. Looks only: the weight is where it always was. */
+export function sitBack(spec: BikeSpec, m: THREE.Vector3) { const rest = spec.rider.pos[0] - spec.com[0]; m.x = rest - 0.24 + (m.x - rest) * 0.35; return m; }
 export class RiderModel {
   readonly root = new THREE.Group();
+  /** Where the rider's eyes are, in the world. Set by `update` while they're on the bike. */
+  readonly eyes = new THREE.Vector3();
   private limbs: Record<string, THREE.Mesh> = {};
   private head = new THREE.Group();
   private torso: THREE.Mesh;
   private hips: THREE.Mesh;
   private shoulders: THREE.Mesh[] = [];
+  private first = false;
   private look = 0;
   private effort = 0;
 
@@ -70,7 +75,7 @@ export class RiderModel {
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
   }
 
-  set headVisible(v: boolean) { this.head.visible = v; this.limbs.neck.visible = v; }
+  set headVisible(v: boolean) { this.head.visible = v; this.first = !v; this.limbs.neck.visible = v; }
 
   dispose() { this.root.removeFromParent(); this.root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); }
   update(p: Pose, bike: { grips: THREE.Vector3[] }, o: { attached: boolean; feet: number; push: number; steer: number; dt: number }) {
@@ -78,7 +83,7 @@ export class RiderModel {
     if (o.attached) {
       this.root.position.copy(p.pos);
       this.root.quaternion.copy(p.quat);
-      const m = _m.copy(p.rider).sub(p.pos).applyQuaternion(_q.copy(p.quat).conjugate());
+      const m = _m.copy(p.rider).sub(p.pos).applyQuaternion(_q.copy(p.quat).conjugate()); if (this.first) sitBack(this.spec, m);
       // Show balance help at work: the harder it pushes, the further the rider hangs off.
       this.effort += (THREE.MathUtils.clamp(o.push / 700, -1, 1) * 0.24 - this.effort) * Math.min(1, o.dt * 9);
       m.z = THREE.MathUtils.clamp(m.z + this.effort, -0.42, 0.42);
@@ -93,7 +98,7 @@ export class RiderModel {
       };
       this.pose(hip, chest, bike.grips[0], bike.grips[1], foot(-1, _fl), foot(1, _fr));
       this.look += (o.steer * 0.55 - this.look) * Math.min(1, o.dt * 5);
-      this.head.position.set(chest.x + 0.1, chest.y + 0.27, chest.z);
+      this.head.position.set(chest.x + 0.1, chest.y + 0.27, chest.z); this.eyes.copy(this.head.position).add(_v.set(0.11, 0.03, 0)).applyQuaternion(p.quat).add(p.pos);
       this.head.rotation.set(0, -this.look, -0.12);
       this.stretch('neck', _a.copy(chest).add(_v.set(0.03, 0.12, 0)), this.head.position);
     } else this.drawDoll(p.doll);

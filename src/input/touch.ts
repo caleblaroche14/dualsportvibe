@@ -40,8 +40,5 @@ export function touchControls(input: Input, act: (a: Action) => void) {
   pad('hop', (_p, x) => (t.crouch = x !== undefined));
   el.querySelectorAll<HTMLElement>('[data-act]').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); act(b.dataset.act as Action); }));
 
-  const quick = document.getElementById('quick')!, menu = document.createElement('button');
-  menu.type = 'button'; menu.textContent = 'Menu'; menu.onclick = () => { menu.blur(); act('menu'); };
-  quick.prepend(menu);
   document.getElementById('hint')!.addEventListener('click', () => act('starter'));
 }

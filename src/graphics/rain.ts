@@ -40,7 +40,7 @@ export class Rain {
     this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 10, 14), fog: false, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     this.bolt.frustumCulled = false; this.bolt.visible = false; this.group.add(this.bolt);
   }
-  /** A jagged fork from the clouds down to the horizon, somewhere ahead. */
+  /** A jagged fork from the clouds down to the horizon, somewhere ahead. Returns its bearing. */
   strike(cam: THREE.PerspectiveCamera) {
     const f = cam.getWorldDirection(this.v), q = Math.atan2(f.z, f.x) + (Math.random() - 0.5) * 2.2, pos: number[] = [], L = 700, sx = -Math.sin(q), sz = Math.cos(q);
     const fork = (x: number, y: number, w: number, n: number, drift: number) => {
@@ -54,7 +54,7 @@ export class Rain {
     fork(0, 400, 1.7, 20, 0);
     for (let i = 0; i < pos.length; i += 3) { const s = pos[i]; pos[i] = Math.cos(q) * L + sx * s; pos[i + 2] = Math.sin(q) * L + sz * s; }
     this.bolt.geometry.dispose(); this.bolt.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.bolt.position.copy(cam.position);
+    this.bolt.position.copy(cam.position); return q;
   }
   update(w: Weather, cam: THREE.PerspectiveCamera, dt: number, gl: THREE.WebGLRenderer, ground?: (x: number, z: number) => number) {
     const rain = w.now.rain, u = this.u, step = Math.max(dt, 1e-3);

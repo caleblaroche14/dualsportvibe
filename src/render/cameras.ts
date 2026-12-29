@@ -35,11 +35,13 @@ export class CameraRig {
   constructor(readonly camera: THREE.PerspectiveCamera, private world: World) {}
 
   get now() { return VIEWS[this.view]; }
-  next() { this.view = (this.view + 1) % VIEWS.length; localStorage.setItem('camera', `${this.view}`); this.yaw = this.pitch = 0; }
+  next() { this.pick((this.view + 1) % VIEWS.length); }
+  pick(i: number) { this.view = i; localStorage.setItem('camera', `${this.view}`); this.yaw = this.pitch = 0; }
   snap() { this.ready = false; }
   bump(n: number) { this.shake = Math.min(1, Math.max(this.shake, n)); }
 
-  update(b: Motorcycle, p: Pose, dt: number) {
+  /** `eyes`: where the rider's eyes are, for first person. */
+  update(b: Motorcycle, p: Pose, dt: number, eyes?: THREE.Vector3) {
     const cam = this.camera, shot = this.now, vel = b.crashed ? b.rider.vel : b.vel, speed = vel.length();
     if (!this.dragging && speed > 3) {
       const k = Math.exp(-dt * 1.6);
@@ -54,7 +56,8 @@ export class CameraRig {
       const up = _u.set(0, 1, 0), bikeUp = _v.set(0, 1, 0).applyQuaternion(p.quat);
       up.lerp(bikeUp, 0.45).normalize();
       const fwd = _f.set(1, 0, 0).applyQuaternion(p.quat);
-      cam.position.copy(p.rider).addScaledVector(bikeUp, 0.44).addScaledVector(fwd, 0.26);
+      // Just in front of the head that's drawn, however far they lean, so their own neck and chest stay behind the lens.
+      if (eyes) cam.position.copy(eyes); else cam.position.copy(p.rider).addScaledVector(bikeUp, 0.44).addScaledVector(fwd, 0.26);
       fwd.y = fwd.y * 0.6 - 0.12 + this.pitch * 0.8;
       fwd.applyAxisAngle(_y, this.yaw - b.steer * 0.35);
       cam.up.copy(up);

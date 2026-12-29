@@ -380,6 +380,7 @@ export class Motorcycle {
       T.addScaledVector(flat, act.rollTorque).addScaledVector(right, act.pitchTorque);
     }
     T.y += act.yawTorque;
+    T.x += act.twist[0]; T.y += act.twist[1]; T.z += act.twist[2];
     if (act.paddle) F.addScaledVector(this.heading, act.paddle);
 
     // --------------------------------------------------- bodywork vs. ground
@@ -602,7 +603,7 @@ const softKnee = (v: number) => {
 };
 
 const IDLE = {
-  steerTorque: 0, rollTorque: 0, pitchTorque: 0, yawTorque: 0, paddle: 0, throttle: 0, frontBrake: 0, rearBrake: 0, clutch: 1, leanX: 0, push: 0,
+  steerTorque: 0, rollTorque: 0, pitchTorque: 0, yawTorque: 0, twist: [0, 0, 0] as [number, number, number], paddle: 0, throttle: 0, frontBrake: 0, rearBrake: 0, clutch: 1, leanX: 0, push: 0,
   offset: [0, 0, 0] as [number, number, number], offsetVel: [0, 0, 0] as [number, number, number], feet: 0,
 };
 const _drive = { throttle: 0, clutch: 0, autoClutch: true, blip: false };

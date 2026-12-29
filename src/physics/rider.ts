@@ -50,6 +50,8 @@ export interface RiderOutput {
   pitchTorque: number;
   /** About straight up, + = left. Only V3 uses it. */
   yawTorque: number;
+  /** A push about any direction, in the world [x, y, z] (N m). Only V3's flips use it. */
+  twist: [number, number, number];
   /** Feet pushing the bike along, + = forward (N). Only V3 uses it. */
   paddle: number;
   throttle: number;
@@ -139,7 +141,7 @@ export class RiderBrain {
   leanTarget = 0;
   steerTarget = 0;
   readonly out: RiderOutput = {
-    steerTorque: 0, rollTorque: 0, pitchTorque: 0, yawTorque: 0, paddle: 0, throttle: 0, frontBrake: 0, rearBrake: 0, clutch: 0, leanX: 0, push: 0,
+    steerTorque: 0, rollTorque: 0, pitchTorque: 0, twist: [0, 0, 0], yawTorque: 0, paddle: 0, throttle: 0, frontBrake: 0, rearBrake: 0, clutch: 0, leanX: 0, push: 0,
     offset: [0, 0, 0], offsetVel: [0, 0, 0], feet: 1,
   };
   private leanTargetRate = 0;

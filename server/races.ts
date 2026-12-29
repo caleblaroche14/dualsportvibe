@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { enter, readResult, today, type Board, type Result } from '../src/race/board.ts';
+import { enter, least, readResult, today, type Board, type Result } from '../src/race/board.ts';
 
-/** The daily race: every day starts an empty board, and old days are kept in a file. */
+/** Race times: every day starts an empty board, and old days are kept in a file. */
 export class Races {
   private days: Record<string, Record<string, Result[]>> = {};
   private file: string; private day: () => string;
@@ -13,7 +13,8 @@ export class Races {
   board(course: string): Board { const day = this.day(); return { day, course, top: (this.days[day]?.[course] ?? []).slice(0, 50) }; }
   /** The new board if this was a rider's best today. */
   submit(name: string, course: unknown, m: unknown): Board | undefined {
-    const r = readResult(m, name); if (!r || typeof course !== 'string' || !/^[a-z0-9-]{1,40}$/.test(course)) return undefined;
+    if (typeof course !== 'string' || !/^[a-z0-9-]{1,40}$/.test(course)) return undefined;
+    const r = readResult(m, name, least(course)); if (!r) return undefined;
     const day = (this.days[this.day()] ??= {}), was = Object.hasOwn(day, course) ? day[course] : [], top = enter(was, r);
     if (top === was) return undefined;
     if (!Object.hasOwn(day, course) && Object.keys(day).length > 20) return undefined;

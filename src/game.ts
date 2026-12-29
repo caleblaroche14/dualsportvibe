@@ -27,7 +27,8 @@ import { Frame } from './roads/geo';
 import type { PlaceRequest } from './roads/place';
 import { RoadMesh } from './roads/roadMesh';
 import { Hud } from './ui/hud';
-import { Menu, type Demo, VERMONT } from './ui/menu';
+import { Menu, type Start } from './ui/menu';
+import { daily } from './race/daily';
 import { buildTuning } from './ui/tuning';
 import { buildDemo, scatter, type Plant } from './world/demoTrack';
 import { buildEndless, REPEAT, ROAD_NAME } from './world/endlessRoad';
@@ -36,14 +37,14 @@ import { Straight, ThereAndBack } from './traffic/route';
 import { Traffic, type Target } from './traffic/traffic';
 import { TrafficView } from './traffic/view';
 import { TRAFFIC } from './ui/prefs';
-import { planCourse, type Course } from './race/course';
+import { planCourse, reversed, type Course } from './race/course';
 import { clock, enter, loadOwn, RaceHud, readBoard, saveOwn, today, type Board } from './race/board';
 import { RaceRun } from './race/run';
 import { CourseView } from './race/view';
 import { Group, pack, readLink, sameWhere, type Where } from './net/group';
 import { cssOf, Riders } from './render/riders';
 import { laneFinder } from './world/lanes';
-import { buildHill, FOOT } from './world/hillclimb';
+import { buildHill, FOOT, planHill } from './world/hillclimb';
 import { decode, designOf, encode, planOf, type Design } from './world/hillDesign';
 import { buildMountain, LAKE, PEAK, SHORE, type Mountain } from './world/mountain';
 import { Pages, type Edit } from './world/pages';
@@ -101,11 +102,11 @@ export class Game {
   /** Friends riding along, and drawing them. */
   private group = new Group({
     changed: () => this.company(), said: (s) => this.hud.toast(s, 2600),
-    follow: (w) => void this.goTo(w).then((ok) => { if (ok && this.menu.asking) this.showMenu(false); }), joined: (host, lead) => void this.joined(host, lead),
-    other: (m) => { const b = m.t === 'board' && readBoard(m.board); if (b && this.race?.course.id === b.course) this.post(b); },
+    follow: (w) => void this.goTo(w).then((ok) => { if (ok && this.menu.home) this.showMenu(false); }), joined: (host, lead) => void this.joined(host, lead),
+    other: (m) => { const b = m.t === 'board' && readBoard(m.board); if (b && this.race?.course.id === b.course) this.post(b); if (b && b.course === daily().course) this.menu.today(this.myName, b); },
   });
   private riders = new Riders();
-  /** The daily race, on the mountain's north face. */
+  /** The course being raced: Summit Drop on the mountain, or whichever hill this is. */
   private race?: { course: Course; run: RaceRun; view: CourseView; board: Board; near: boolean; until: number };
   private raceHud = new RaceHud();
   /** The tuning panel has been opened, so times are no longer comparable. */
@@ -147,21 +148,20 @@ export class Game {
     this.renderer.toneMappingExposure = 0.95;
 
     this.graphics = new Graphics(this.renderer, this.scene, SUN);
-    this.graphics.ground = (x, z) => this.terrain.heightAt(x, z); this.graphics.thunder = (away) => this.audio.thunder(away);
+    this.graphics.ground = (x, z) => this.terrain.heightAt(x, z); this.graphics.thunder = (away, way) => this.audio.thunder(away, way);
     this.menu = new Menu({
       bike: (i) => this.setBike(i),
       go: () => { void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); this.showMenu(false); },
-      demo: () => { if (this.place || this.endless || this.mountain) void this.useDemo(); },
-      mountain: () => { if (!this.mountain || this.mountain.hill) void this.climb(); },
-      hill: () => void this.climb(newSeed()), own: (d) => { void this.rideOwn(d); },
-      endless: () => { if (!this.endless) this.useEndless(); },
+      own: (d) => { this.downhill = false; void this.rideOwn(d); },
       place: (p) => void this.rideAt(p),
       again: () => { if (this.lastPlace) void this.rideAt(this.lastPlace.req, this.lastPlace.edits); },
-      start: (k) => void this.startDemo(k),
+      start: (k) => void this.begin(k), restart: () => { this.showMenu(false); if (this.race && (this.mountain?.hill || this.racing)) this.backToRoad(); else this.restart(); },
+      daily: () => { this.menu.today(this.myName); if (this.group.connected) this.group.tell({ t: 'board', course: daily().course }); }, options: this.options(),
       mode: (m) => this.setMode(m),
       look: () => this.relook(), sight: () => this.resight(),
       garage: () => this.toggleGarage(true),
       join: (l, name) => this.join(l, name), leave: () => this.part(), visit: (id) => this.visit(id),
+      listen: (on) => this.audio.listenOn(on),
       traffic: () => this.traffic?.fill(TRAFFIC.level, this.bike.pos.x, this.bike.pos.z),
     });
     loadGarage();
@@ -194,7 +194,20 @@ export class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.audio.update(this.bike, true); });
   }
 
+  /** Settings that are also on keys. Kept for next time. */
+  private options() {
+    const g = this;
+    return {
+      get auto() { return g.autoShift; }, set auto(v) { g.autoShift = v; localStorage.setItem('auto', `${+v}`); g.applyAutoShift(); },
+      get metric() { return g.hud.metric; }, set metric(v) { g.hud.metric = v; localStorage.setItem('metric', `${+v}`); },
+      get sound() { return !g.audio.muted; }, set sound(v) { if (v === g.audio.muted) g.audio.toggleMute(); localStorage.setItem('mute', `${+!v}`); },
+      get view() { return g.rig.view; }, set view(v) { g.rig.pick(v); g.showView(); },
+    };
+  }
+  private set = this.options();
+
   async init() {
+    this.autoShift = localStorage.getItem('auto') === '1'; this.hud.metric = localStorage.getItem('metric') === '1'; this.audio.muted = localStorage.getItem('mute') === '1';
     this.scene.add(this.effects.group, this.riders.group);
     this.editor.addTo(this.scene);
     this.lastPlace = await loadSavedPlace();
@@ -203,10 +216,10 @@ export class Game {
     this.setBike(0);
     this.menu.markMode(this.mode);
     const press = (id: string, a: Action) => { const el = document.getElementById(id)!; el.onclick = () => { el.blur(); this.action(a); }; }; // blur, so Space stays a brake
-    press('hud-road', 'remount'); press('hud-swap', 'mode'); press('hud-race', 'race'); press('hud-hill', 'newHill'); press('hud-garage', 'garage'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
+    press('hud-road', 'remount'); press('hud-menu', 'menu'); press('hud-race', 'race'); press('hud-hill', 'newHill'); press('hud-flip', 'flip'); press('minimap', 'map'); press('hud-camera', 'camera'); this.showView();
     if (PHONE) touchControls(this.input, (a) => this.action(a));
     this.resize();
-    this.showMenu(true); this.menu.ask(this.lastPlace?.req); this.invited();
+    this.showMenu(true); this.menu.last(this.lastPlace?.req); this.invited(); this.wait();
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
@@ -293,11 +306,30 @@ export class Game {
     this.ground!.update(new THREE.Vector3(m.start.x, 0, m.start.z), true);
     this.arrive();
   }
+  /** The loading screen, or with nothing to say, take it away. */
+  private wait(title?: string, text = '') { const e = document.getElementById('loading')!; e.hidden = !title; if (title) { e.querySelector('strong')!.textContent = title; e.querySelector('span')!.textContent = text; } }
+  /** Hills are ridden from the top down instead of up. Stays that way for the next one. */
+  private downhill = false;
+  /** Swap ends of the hill being ridden. */
+  private async flipHill() {
+    const h = this.mountain?.hill; if (!h || this.loading) return;
+    this.downhill = !this.downhill; const d = h.plan.design;
+    if (d?.sections.some((s) => s.jump)) return this.climb(d); // its jumps are shaped for the way they are ridden
+    this.hillRace(); this.restart(); this.hillWay(); this.hud.toast(this.hillSays(), 4000);
+  }
+  /** Gates, arches and times for whichever way it is ridden. */
+  private hillRace() {
+    const m = this.mountain!, d = daily(), way = this.downhill ? reversed(m.hill!.course) : m.hill!.course; this.race?.view.dispose();
+    const course = d.kind === 'hill' && m.hill!.plan.seed === d.seed && !m.hill!.plan.design && this.downhill === d.down ? { ...way, id: d.course } : way; // today's hill has its own times
+    this.race = { course, run: new RaceRun(course), view: new CourseView(course, (x, z) => this.terrain.heightAt(x, z)), board: loadOwn(course.id), near: false, until: 0 };
+    this.scene.add(this.race.view.group); this.start = course.start;
+  }
+  private hillWay() { const b = document.getElementById('hud-flip')!; b.hidden = !this.mountain?.hill; document.getElementById('hud-road')!.firstChild!.textContent = this.mountain?.hill ? 'Restart run ' : 'Back to road '; b.querySelector('span')!.textContent = this.downhill ? 'Ride up' : 'Ride down'; }
+  private hillSays() { const p = this.mountain!.hill!.plan; return `${p.name}: ${this.hud.metric ? `${p.rise.toFixed(0)} m` : `${(p.rise * 3.281).toFixed(0)} ft`} ${this.downhill ? 'down' : 'to climb'}`; }
   /** A random hill. The same seed is always the same hill. */
   private useHill(seed: number | Design) {
     this.leave(); this.endless = undefined; this.edited = false;
-    const m = this.mountain = buildHill(this.terrain, typeof seed === 'number' ? seed : planOf(seed)), { course, pools, pond } = m.hill, far = 2600;
-    this.start = m.start;
+    const m = this.mountain = buildHill(this.terrain, typeof seed === 'number' ? seed : planOf(seed, this.downhill)), { pools, pond } = m.hill, far = 2600;
     this.terrain.lane = laneFinder(m.line.slice(0, -1).map((p, i) => ({ line: [p.x, p.z, m.line[i + 1].x, m.line[i + 1].z], half: p.half, surface: 1 })));
     this.dress(m.plants, far, false, 0.12);
     this.terrain.mire.add('hill', pools); const fog = this.scene.fog as THREE.Fog; this.puddles = new Puddles(this.terrain.mire, fog);
@@ -305,20 +337,19 @@ export class Game {
     this.water.group.add(stoneMesh(m.hill.stones, (x, z) => this.terrain.heightAt(x, z)));
     this.forest = new Forest(m.trees, this.terrain, this.reach());
     this.grass = new Grass(this.terrain, m.cover);
-    this.race = { course, run: new RaceRun(course), view: new CourseView(course, (x, z) => this.terrain.heightAt(x, z)), board: loadOwn(course.id), near: false, until: 0 };
-    this.scene.add(this.water.group, this.forest.group, this.grass.group, this.race.view.group);
-    this.ground!.update(new THREE.Vector3(m.start.x, 0, m.start.z), true);
+    this.hillRace(); this.scene.add(this.water.group, this.forest.group, this.grass.group);
+    this.ground!.update(new THREE.Vector3(this.start.x, 0, this.start.z), true);
     this.arrive();
   }
-  /** Times are shared with the ride for the daily race. Random hills keep their own. */
-  private get sharing() { return this.group.connected && !this.mountain?.hill; }
+  /** Times are shared with the ride for the daily challenge and Summit Drop. Other hills keep their own. */
+  private get sharing() { return this.group.connected && (!this.mountain?.hill || this.race?.course.id === daily().course); }
   /** Go to the mountain from the menu. It takes a couple of seconds to build, so say so first. */
   private async climb(seed?: number | Design) {
     if (this.loading) return;
-    this.loading = true; this.menu.busy(true);
-    this.hud.toast(seed === undefined ? 'Building the mountain' : typeof seed === 'number' ? 'Building a new hill' : `Building ${seed.name}`, 60000);
+    this.loading = true;
+    if (seed === undefined) this.wait('The mountain', 'Raising the summit, planting the forest'); else this.wait(typeof seed === 'number' ? planHill(seed).name : seed.name, 'Cutting the trail');
     await new Promise((r) => setTimeout(r, 60));
-    try { if (seed === undefined) await this.useMountain(); else this.useHill(seed); } finally { this.loading = false; this.menu.busy(false); this.last = performance.now(); const h = this.mountain?.hill?.plan; this.hud.toast(h ? `${h.name}: ${this.hud.metric ? `${h.rise.toFixed(0)} m` : `${(h.rise * 3.281).toFixed(0)} ft`} to climb` : 'Mountain trail', 4000); }
+    try { if (seed === undefined) await this.useMountain(); else this.useHill(seed); } finally { this.loading = false; this.wait(); this.last = performance.now(); this.hud.toast(this.mountain?.hill ? this.hillSays() : 'Mountain trail', 4000); }
   }
   /** Ride a hill someone built, from the foot or from partway up. */
   private async rideOwn(d: Design, from?: number) {
@@ -326,29 +357,24 @@ export class Game {
     void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex]));
     if (this.builder.open) this.closeBuilder(false);
     this.showMenu(false); await this.climb(d); const p = this.mountain?.hill?.plan;
-    if (from && p) { const u = from + 3, x = p.middle(u) + p.best(u), dx = p.middle(u + 1) + p.best(u + 1) - x; this.bike.place(x, FOOT - u, Math.atan2(1, dx)); this.settle(); }
+    if (from && p) { const u = from + 3, x = p.middle(u) + p.best(u), dx = p.middle(u + 1) + p.best(u + 1) - x; this.bike.place(x, FOOT - u, this.downhill ? Math.atan2(-1, -dx) : Math.atan2(1, dx)); this.settle(); }
   }
   /** Shape a hill: the one being ridden, or whatever was being built last. */
   private openBuilder(d?: Design) {
     if (this.loading || this.builder.open) return;
     if (this.editor.active) this.toggleEditor();
-    this.fromMenu = this.menu.open; this.showMenu(false); this.hud.el.hidden = true; this.input.release(); this.builder.show(d);
+    this.fromMenu = this.menu.open; const home = this.menu.home; this.showMenu(false); this.wasHome = home; this.hud.el.hidden = true; this.input.release(); this.builder.show(d);
   }
-  private fromMenu = false;
-  private closeBuilder(back: boolean) { this.builder.hide(); HAZE.set((this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far); this.last = performance.now(); this.input.release(); if (back) this.showMenu(this.fromMenu); }
+  private fromMenu = false; private wasHome = false;
+  private closeBuilder(back: boolean) { this.builder.hide(); HAZE.set((this.scene.fog as THREE.Fog).near, (this.scene.fog as THREE.Fog).far); this.last = performance.now(); this.input.release(); if (back) { this.menu.home = this.wasHome; this.showMenu(this.fromMenu); } }
   /** The hill being ridden, as something to change. */
   private thisHill() { const p = this.mountain?.hill?.plan; return p && (p.design ?? designOf(p.seed)); }
   /** Set the bike down on the nearest bit of road or track, facing roughly the way it was going. */
   private backToRoad(why = 'Back on the road') {
     const b = this.bike, at = b.crashed ? b.rider.pos : b.pos, f = _f.set(1, 0, 0).applyQuaternion(b.quat);
     const go = b.vel.length() > 3 && !b.crashed ? b.vel : f;
-    const gate = this.race?.run.last; // mid-race the clock keeps running, from the last gate
-    if (gate && this.mountain) { b.place(gate.x, gate.z, Math.atan2(-gate.tz, gate.tx)); this.settle(true); return this.hud.toast('Back to the last gate'); }
-    if (this.mountain?.hill && this.race) { // you can't start again halfway up a wall, so back to the last flat spot
-      const g = this.race.course.gates, below = [...g].reverse().find((q) => q.z >= at.z - 1), s = below && below !== g[g.length - 1] ? below : undefined;
-      if (s) b.place(s.x, s.z, Math.atan2(-s.tz, s.tx)); else b.place(this.start.x, this.start.z, this.start.yaw);
-      this.settle(); return this.hud.toast(why === 'Back on the road' ? (s && s !== g[0] ? 'Back to the last flat spot' : 'Back to the foot of the hill') : why);
-    }
+    if (this.mountain?.hill && this.race) { this.race.run.reset(); this.restart(); return this.hud.toast(why === 'Back on the road' ? 'Back to the start' : why); } // hill runs are all or nothing
+    if (this.racing) { this.raceLine(); return this.hud.toast(why === 'Back on the road' ? 'Back to the start' : why); } // so is Summit Drop
     let x = 0, z = 0, tx = 1, tz = 0, best = Infinity, lane = 0;
     const near = (px: number, pz: number, dx: number, dz: number, side: number) => {
       const d = Math.hypot(px - at.x, pz - at.z);
@@ -412,7 +438,7 @@ export class Game {
     this.grow(); this.drive();
     this.chart();
     const kind = this.place ? 'place' : this.endless ? 'endless' : this.mountain?.hill ? 'hill' : this.mountain ? 'mountain' : 'demo';
-    this.menu.markWorld(kind, this.place?.req.name); document.getElementById('hud-race')!.hidden = !this.mountain; { const b = document.getElementById('hud-hill')!, p = this.mountain?.hill?.plan; b.hidden = !p; b.querySelector('span')!.textContent = p?.design ? 'Edit hill' : 'New hill'; }
+    this.menu.markWorld(kind === 'hill' ? (this.mountain!.hill!.plan.design ? 'build' : this.downhill ? 'down' : 'hill') : kind, this.place?.req.name ?? { hill: this.mountain?.hill?.plan.name ?? '', mountain: 'Mountain trail', endless: 'Endless road', demo: 'Demo track', place: '' }[kind], kind === 'hill' ? 'Restart run' : 'Back to start'); document.getElementById('hud-race')!.hidden = !this.mountain || !!this.mountain.hill; { const b = document.getElementById('hud-hill')!, p = this.mountain?.hill?.plan; b.hidden = !p; b.querySelector('span')!.textContent = p?.design ? 'Edit hill' : 'New hill'; this.hillWay(); }
     document.getElementById('credit')!.hidden = !this.place;
     if (this.bike) { this.restart(); this.hud.setWhere(''); }
     this.group.here(this.where); this.company();
@@ -453,6 +479,7 @@ export class Game {
     if (!this.group.on) return false;
     if (sameWhere(w, this.where) && !this.edited && !fresh) { this.drive(); this.restart(); this.group.here(this.where); this.company(); return true; }
     if (w.kind === 'place') return this.travel(w.req!);
+    { const d = daily(); if (d.kind === 'hill' && w.seed === d.seed) this.downhill = d.down; }
     if (w.kind === 'hill') await this.climb(w.code ? decode(w.code) : w.seed); else if (w.kind === 'mountain') await this.climb(); else if (w.kind === 'endless') this.useEndless(); else await this.useDemo();
     return true;
   }
@@ -466,19 +493,20 @@ export class Game {
 
   /** Load a real place from the menu. Picked on the start screen, the ride begins as soon as it's ready. */
   private async rideAt(req: PlaceRequest, edits: Edit[] = []) {
-    const asked = this.menu.asking;
-    if (asked) void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); // sound has to begin with a click
-    if (await this.travel(req, edits) && asked) this.showMenu(false);
+    if (this.loading) return;
+    void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex])); // sound has to begin with a click
+    if (await this.travel(req, edits)) this.showMenu(false);
   }
-  /** Skip the question: straight onto a demo. */
-  private async startDemo(k: Demo) {
+  /** Straight onto something from the menu. */
+  private async begin(k: Start): Promise<void> {
+    if (this.loading) return;
     if (k === 'build') return this.openBuilder(this.thisHill());
     void this.audio.start(painted(this.bike.spec, GARAGE.bikes[this.bikeIndex]));
     this.showMenu(false);
-    if (k === 'race') { if (this.mountain?.hill) await this.climb(); return this.goRace(); }
-    if (k === 'vermont') return void (await this.travel(VERMONT) || this.showMenu(true));
-    if (k === 'hill') return this.climb(newSeed());
-    if (k === 'mountain') await this.climb(); else if (k === 'endless') this.useEndless();
+    if (k === 'daily') { const d = daily(); if (d.kind === 'race') return this.begin('race'); this.downhill = d.down; return this.climb(d.seed); }
+    if (k === 'hill' || k === 'down') { this.downhill = k === 'down'; return this.climb(newSeed()); }
+    if (k === 'race' || k === 'mountain') { if (!this.mountain || this.mountain.hill) await this.climb(); else if (k === 'mountain') this.restart(); if (k === 'race') await this.goRace(); return; }
+    if (k === 'endless') { if (this.endless) this.restart(); else this.useEndless(); } else if (this.place || this.endless || this.mountain) await this.useDemo(); else this.restart();
   }
 
   // ---------------------------------------------------------------- the race
@@ -486,10 +514,18 @@ export class Game {
   private async goRace() {
     if (!this.mountain) await this.climb();
     const r = this.race; if (!r) return;
-    const s = r.course.start, n = this.group.connected ? this.group.id : 1, out = ((n % 3) - 1) * 1.3;
-    r.run.reset(); this.bike.place(s.x + Math.sin(s.yaw) * out, s.z + Math.cos(s.yaw) * out, s.yaw); this.settle();
+    this.raceLine();
     if (this.sharing) this.group.tell({ t: 'board', course: r.course.id }); this.hud.toast('Ride through the arch to start the clock', 3500);
   }
+  /** Onto the start line with the clock at zero. */
+  private raceLine() {
+    const r = this.race!, s = r.course.start, n = this.group.connected ? this.group.id : 1, out = ((n % 3) - 1) * 1.3;
+    r.run.reset(); this.bike.place(s.x + Math.sin(s.yaw) * out, s.z + Math.cos(s.yaw) * out, s.yaw); this.settle();
+  }
+  /** Crashed out of a run, and not set down again yet. */
+  private fell = false;
+  /** On a timed run, or just crashed out of one. */
+  private get racing() { return this.fell || this.race?.run.state === 'running'; }
   private get myName() { return localStorage.getItem('name') || (this.group.on ? 'Rider' : 'You'); }
   private post(b: Board) { const r = this.race; if (r) { r.board = b; this.raceHud.board(b, r.course.name, this.myName, this.sharing); } }
   private raceTick() {
@@ -509,6 +545,7 @@ export class Game {
   private raceShow() {
     const r = this.race, now = performance.now() / 1000;
     if (!r) return;
+    const road = document.getElementById('hud-road')!.firstChild!, label = this.mountain?.hill || this.racing ? 'Restart run ' : 'Back to road '; if (road.textContent !== label) road.textContent = label;
     const p = this.bike.pos, near = r.run.state === 'running' || now < r.until || r.course.near(p.x, p.z, 30);
     if (near && !r.near) this.sharing ? this.group.tell({ t: 'board', course: r.course.id }) : this.post(loadOwn(r.course.id));
     r.near = near; this.raceHud.show(near); if (near) { this.raceHud.tick(r.run.state === 'ready' ? undefined : r.run.time); this.raceHud.update(now); }
@@ -518,15 +555,14 @@ export class Game {
   private async travel(req: PlaceRequest, edits: Edit[] = []) {
     if (this.loading) return false;
     if (this.group.on) edits = [];
-    this.loading = true; this.menu.busy(true);
-    const say = (m: string) => { this.menu.say(m); if (!this.menu.open) this.hud.toast(m, 160000); }, p = new Pages(this.terrain, req, edits);
+    this.loading = true; this.wait(req.name, 'Finding the roads');
+    const say = (m: string) => this.wait(req.name, m), p = new Pages(this.terrain, req, edits);
     p.onStep = say;
     this.place?.rest(true);
     try {
       await p.load();
       this.edited = edits.length > 0; this.usePlace(p);
-      this.menu.say(`${req.name} is ready. Press Ride.`);
-      this.hud.toast(req.name);
+      this.menu.say(''); this.hud.toast(req.name);
       void savePlace({ req, edits }).catch(() => this.hud.toast('Could not keep this place for next time'));
       return true;
     } catch (e) {
@@ -535,7 +571,7 @@ export class Game {
       this.menu.say(m);
       if (!this.menu.open) this.hud.toast(m, 5000);
       return false;
-    } finally { this.loading = false; this.menu.busy(false); this.last = performance.now(); this.input.release(); }
+    } finally { this.loading = false; this.wait(); this.last = performance.now(); this.input.release(); }
   }
   /** Outran the download: wait where you are until the ground ahead is there. */
   private async holdOn() {
@@ -627,7 +663,7 @@ export class Game {
   private applyAutoShift() {
     const auto = this.autoShift;
     this.bike.assists.autoShift = auto;
-    this.hud.setStatus(this.bike.spec.name, auto, this.mode);
+    this.hud.setStatus(this.bike.spec.name, auto);
   }
 
   private restart() {
@@ -638,10 +674,10 @@ export class Game {
   private settle(racing = false) {
     // Nobody should be about to run you over as you're set down. Picked up on the spot, cars that stopped for you stay put.
     const p = this.bike.pos, was = this.targets[0], hop = Math.hypot(p.x - was.x, p.z - was.z); if (hop > 25 && !racing && this.race?.run.state === 'running') this.race.run.reset(); this.race?.run.moved(p.x, p.z); this.traffic?.clear(p.x, p.z, hop < 10 ? 5 : 60); was.x = p.x; was.z = p.z;
-    this.curr.capture(this.bike); this.prev.copy(this.curr);
+    this.fell = false; this.curr.capture(this.bike); this.prev.copy(this.curr);
     this.rig.snap(); this.jump.time = 0; this.input.release();
   }
-  private showMenu(on: boolean) { this.menu.show(on); this.hud.el.hidden = on || this.editor.active || this.builder.open; if (on) this.input.release(); }
+  private showMenu(on: boolean) { if (!on && this.menu.tour) this.rig.snap(); this.menu.show(on); this.hud.el.hidden = on || this.editor.active || this.builder.open; if (on) this.input.release(); }
   private showView() { document.getElementById('hud-view')!.textContent = `Camera: ${this.rig.now.name}`; }
   private toggleEditor() {
     if (this.editor.active) {
@@ -663,7 +699,7 @@ export class Game {
     if (a === 'editor' && this.mountain?.hill) return this.openBuilder(this.thisHill());
     if (a === 'editor' && this.group.on) return this.hud.toast('No terrain editing while riding together');
     if (a === 'editor') return this.endless ? this.hud.toast('No terrain editing on the endless road') : this.toggleEditor();
-    if (a === 'mute') return this.hud.toast(this.audio.toggleMute() ? 'Sound off' : 'Sound on');
+    if (a === 'mute') { this.set.sound = !this.set.sound; return this.hud.toast(this.set.sound ? 'Sound on' : 'Sound off'); }
     if (this.editor.active) return;
     if (a === 'garage') return this.toggleGarage(true);
     const b = this.bike;
@@ -675,15 +711,16 @@ export class Game {
       case 'mode': this.setMode(nextMode(this.mode)); this.hud.toast(MODES[this.mode]); break;
       case 'look': setLook(({ v1: 'v2', v2: 'v3', v3: 'v1' } as const)[lookNow()]); this.relook(); this.hud.toast(LOOKS[lookNow()]); break;
       case 'map': this.input.release(); this.bigMap.show(b); break;
-      case 'race': if (this.mountain) void this.goRace(); else this.hud.toast('The daily race is on the mountain. Pick it in the menu'); break;
+      case 'race': if (this.mountain) void this.goRace(); else this.hud.toast('Summit Drop is on the mountain. Pick it in the menu'); break;
+      case 'flip': void this.flipHill(); break;
       case 'newHill': if (this.mountain?.hill?.plan.design) this.openBuilder(this.mountain.hill.plan.design); else if (this.mountain?.hill) void this.climb(newSeed()); break;
       case 'restart': this.restart(); break;
       case 'camera': this.rig.next(); this.showView(); break;
       case 'bike': this.setBike((this.bikeIndex + 1) % BIKES.length); this.hud.toast(this.bike.spec.name); break;
-      case 'auto': this.autoShift = !this.autoShift; this.applyAutoShift(); this.hud.toast(this.bike.assists.autoShift ? 'Auto shift' : 'Manual shift'); break;
+      case 'auto': this.set.auto = !this.set.auto; this.hud.toast(this.bike.assists.autoShift ? 'Auto shift' : 'Manual shift'); break;
       case 'neutral': b.drive.toggleNeutral(b.wheels[1].omega); break;
       case 'starter': b.drive.start(); break;
-      case 'units': this.hud.metric = !this.hud.metric; break;
+      case 'units': this.set.metric = !this.set.metric; break;
       case 'telemetry': this.hud.toggleTelemetry(); break;
       case 'tune': if (this.tuning) { this.tuning.destroy(); this.tuning = undefined; } else { this.tuning = buildTuning(b, this); this.tuned = true; } break;
     }
@@ -700,6 +737,7 @@ export class Game {
       this.acc += dt * this.timeScale;
       while (this.acc >= TICK && !this.loading) { this.acc -= TICK; this.tick(); }
     }
+    else if ((this.menu.open || this.garage.open) && !this.loading) { const p = this.input.menuPad(); if (p) this.menu.press(p); }
     this.render(dt, riding);
   }
 
@@ -711,7 +749,8 @@ export class Game {
     this.traffic?.step(TICK, this.inTheWay());
     b.step(TICK, this.rider);
     if (whole && /a (car|truck)$/.test(b.crashed)) this.audio.crunch(Math.min(1, 0.35 + b.speed / 25));
-    if (this.race) this.raceTick();
+    if (this.race && b.crashed) { if (this.race.run.state === 'running') { this.race.run.reset(); this.fell = true; } } // a crash ends the run
+    else if (this.race) this.raceTick();
     this.curr.capture(b);
 
     if (b.airborne && !b.crashed) {
@@ -728,7 +767,7 @@ export class Game {
     b.impact = 0;
     if (b.ragdoll) {
       const log = b.ragdoll.log;
-      if (log.thump > 1500) { this.audio.thud(log.thump); this.rig.bump(log.thump / 16000); }
+      if (log.thump > 1500) { this.audio.thud(log.thump, b.rider.pos); this.rig.bump(log.thump / 16000); }
       log.thump = 0;
     }
     if (this.place) { if (!this.place.has(b.pos.x, b.pos.z)) void this.holdOn(); else if (Math.hypot(b.pos.x, b.pos.z) > TOO_FAR * (this.group.on ? 4 : 1)) void this.rideOn(); return; }
@@ -746,7 +785,7 @@ export class Game {
     const b = this.bike, d = b.drive, rpm = d.rpm;
     this.shiftCool -= TICK;
     if (this.shiftCool > 0 || d.shifting || b.airborne || b.wheels[1].rho > 2) return;
-    const up = 4300 + this.rider.throttle * (d.spec.redline - 5000);
+    const up = this.rider.throttle < 0.05 ? d.spec.redline - 400 : 4300 + this.rider.throttle * (d.spec.redline - 5000); // off the gas, stay in the gear that's holding you back
     if (d.gear > 0 && d.engagement > 0.95 && rpm > up && d.shift(1, b.wheels[1].omega)) this.shiftCool = 0.5;
     else if (d.gear > 1 && rpm < 2700 + this.rider.throttle * 1300 && d.shift(-1, b.wheels[1].omega)) this.shiftCool = 0.4;
   }
@@ -756,10 +795,10 @@ export class Game {
     const b = this.bike, p = this.shown.lerp(this.prev, this.curr, riding ? this.acc / TICK : 1), shop = this.garage.open;
     if (shop) { const s = b.spec, yaw = Math.atan2(-b.heading.z, b.heading.x), q = this.stand.copy(p); q.quat.setFromAxisAngle(_f.set(0, 1, 0), yaw); q.pos.y = this.terrain.heightAt(q.pos.x, q.pos.z) + s.com[1]; q.steer = -0.28; q.frontX = s.front.sag; q.rearX = s.rear.sag; q.rider.set(s.rider.pos[0] - s.com[0], s.rider.pos[1] - s.com[1], 0).applyQuaternion(q.quat).add(q.pos); }
     this.bikeModel.update(shop ? this.stand : p, this.rider.frontBrake + this.rider.rearBrake > 0.05);
-    this.riderModel.headVisible = shop || !(this.rig.now.first && !this.editor.active); this.riderModel.root.visible = !shop || this.garage.tab === 'rider';
+    this.riderModel.headVisible = shop || this.menu.tour || !(this.rig.now.first && !this.editor.active); this.riderModel.root.visible = !shop || this.garage.tab === 'rider';
     this.riderModel.update(shop ? this.stand : p, this.bikeModel, { attached: b.rider.attached, feet: shop ? 0 : b.brain.out.feet, push: shop ? 0 : b.brain.out.push, steer: shop ? 0 : b.steer, dt: riding ? dt * this.timeScale : 0 });
     if (riding) this.effects.update(b, dt * this.timeScale, this.renderer.domElement.height);
-    if (this.editor.active) this.editor.update(dt); else if (shop) this.garage.aim(this.camera, this.stand.pos, Math.atan2(-b.heading.z, b.heading.x), (x, z) => this.terrain.heightAt(x, z), dt); else this.rig.update(b, p, dt);
+    if (this.editor.active) this.editor.update(dt); else if (shop) this.garage.aim(this.camera, this.stand.pos, Math.atan2(-b.heading.z, b.heading.x), (x, z) => this.terrain.heightAt(x, z), dt); else if (this.menu.tour) this.circle(p.pos, dt); else this.rig.update(b, p, dt, this.riderModel.eyes);
     this.scenery?.follow(this.editor.active ? b.pos : p.pos, this.camera.position, dt);
     const slid = this.endless?.at ?? 0, eye = _e.copy(this.camera.position); eye.x -= slid; // the endless road moves its plants along
     this.place?.mow(this.garage.mown); if (this.grass) this.grass.group.visible = !this.garage.mown;
@@ -784,21 +823,31 @@ export class Game {
     }
     if (this.mountain && (this.hearTimer -= dt) < 0) {
       this.hearTimer = 0.1;
-      const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1;
-      this.around = listen(this.mountain.streams, this.mountain.hill ? 1e9 : SHORE, this.mountain.hill ? this.mountain.hill.plan.rise * 1.1 : PEAK.rise, b.pos.x, b.pos.y, b.pos.z, -f.z / l, f.x / l);
+      const e = this.camera.position;
+      this.around = listen(this.mountain.streams, this.mountain.hill ? 1e9 : SHORE, this.mountain.hill ? this.mountain.hill.plan.rise * 1.1 : PEAK.rise, e.x, e.y, e.z);
     }
     this.cars?.update(this.camera.position, riding ? dt * this.timeScale : 0, riding ? TICK - this.acc : 0);
-    { const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1, c = this.camera.position; this.audio.cars(this.traffic?.cars, !riding, c.x, c.z, -f.z / l, f.x / l, b.vel.x, b.vel.z, GFX.on ? WEATHER.wet : 0); }
+    this.audio.ears.set(this.camera.position, this.camera.quaternion); this.audio.ears.vel.copy(b.crashed ? b.rider.vel : b.vel);
+    this.audio.cars(this.traffic?.cars, !riding, GFX.on ? WEATHER.wet : 0);
     if (this.group.on) {
       const at = performance.now() / 1000, braking = this.rider.frontBrake + this.rider.rearBrake > 0.05;
       this.group.send(at, () => pack(at, b, this.bikeIndex, braking, !riding));
       this.riders.update(this.group.nearby(), this.camera.position, at, dt);
-      const f = _f.set(0, 0, -1).applyQuaternion(this.camera.quaternion), l = Math.hypot(f.x, f.z) || 1; this.audio.others(this.group.nearby(), !riding, this.camera.position.x, this.camera.position.z, -f.z / l, f.x / l);
+      this.audio.others(this.group.nearby(), !riding);
     } else this.riders.update([], this.camera.position, 0, dt);
-    this.audio.update(b, !riding, this.around, GFX.on ? WEATHER.now.rain : 0, GFX.on ? WEATHER.now.wind : 0);
+    this.audio.update(b, !riding, p, this.around, GFX.on ? WEATHER.now.rain : 0, GFX.on ? WEATHER.now.wind : 0);
     if (!this.hud.el.hidden) { this.hud.update(b, this.rider, this.fps); this.map.update(b, dt); }
     this.bigMap.draw();
     this.graphics.render(this.camera, dt);
+  }
+
+  private round = 2.5;
+  /** Behind the title: slowly round the bike, kept clear of the menu. */
+  private circle(at: THREE.Vector3, dt: number) {
+    const c = this.camera, wide = c.aspect > 1, d = wide ? 4.6 : 6.5, tan = Math.tan((36 * Math.PI) / 360); this.round += dt * 0.06;
+    c.fov = 36; c.updateProjectionMatrix(); c.up.set(0, 1, 0); c.position.set(at.x + Math.cos(this.round) * d, at.y + 0.55, at.z + Math.sin(this.round) * d);
+    c.position.y = Math.max(c.position.y, this.terrain.heightAt(c.position.x, c.position.z) + 0.45); c.lookAt(at.x, at.y + 0.3, at.z);
+    if (wide) c.translateX(-tan * d * c.aspect * 0.62); else c.translateY(-tan * d * 0.45); c.updateMatrixWorld();
   }
 
   private resize() {

@@ -1,3 +1,4 @@
+import { spots } from './focus';
 import * as THREE from 'three';
 import { BIKE_COLOURS, BIKE_PARTS, bikeColours, bikeParts, GARAGE, plain, RIDER_COLOURS, RIDER_PARTS, riderColours, riderParts, saveGarage } from '../garage/setup';
 import { BIKES } from '../physics/specs';
@@ -64,6 +65,7 @@ export class Garage {
     else out.push(make('p', 'note', 'The original models take your colors, but parts and gear only show on V2.'));
     if (bike) out.push(make('p', 'note', 'Parts change how the bike looks, and the exhaust how it sounds. They never change how fast it is, so race times stay fair.'));
     out.push(row('', [button('Surprise me', undefined, () => { const c = (bike ? PAINT : KIT)[Math.floor(Math.random() * 8)][1]; keys.forEach((k, j) => ((own.colours as Record<string, number>)[k] = c[j])); const parts = (bike ? BIKE_PARTS : RIDER_PARTS) as Record<string, readonly string[]>; for (const k of Object.keys(parts)) (own.parts as Record<string, number>)[k] = Math.floor(Math.random() * parts[k].length); this.change(); }), button(bike ? 'Back to standard' : 'Match the bike', undefined, () => { if (bike) GARAGE.bikes[i] = plain(); else GARAGE.rider = plain(); this.change(); })]));
-    this.body.replaceChildren(...out); this.body.scrollTop = at;
+    const was = spots(this.body).indexOf(document.activeElement as HTMLElement); // rebuilt, so put the keys or controller back where they were
+    this.body.replaceChildren(...out); this.body.scrollTop = at; if (was >= 0) spots(this.body)[was]?.focus({ preventScroll: true });
   }
 }

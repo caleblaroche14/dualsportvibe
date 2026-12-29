@@ -37,3 +37,7 @@ it('a careless downshift drags the rear tyre; blipping the gas does not', () => 
   const worst = (gas: number) => { const { b, i, run } = rolling(BlendBike, 0, 13, 3); run(0.3); let s = 0; b.drive.shift(-1, b.wheels[1].omega); run(0.15, () => { i.throttle = gas; }); i.throttle = 0; run(0.5, () => { s = Math.min(s, b.wheels[1].slipX); }); return s; };
   expect(worst(0)).toBeLessThan(worst(0.6) * 1.3);
 });
+it.each([0, 1])('bike %i: first gear with the gas shut holds you to a crawl down a steep hill, second lets you run faster', (k) => {
+  const down = (gear: number) => { const b = new BlendBike(BIKES[k], fnWorld((x) => -x * 0.3, 4)), i = neutralInput(); b.place(0, 0, 0); i.leanY = -0.6; b.drive.gear = gear; b.vel.set(4, -1.2, 0); b.rider.vel.copy(b.vel); if ('vc' in b) (b as unknown as { vc: { copy(v: unknown): void } }).vc.copy(b.vel); for (const w of b.wheels) w.omega = 4 / w.spec.radius; b.drive.omega = b.wheels[1].omega * b.drive.ratio(gear); for (let q = 0; q < 120 * 8; q++) b.step(1 / 120, i); return b.forwardSpeed * 2.237; };
+  expect(down(1)).toBeLessThan(11); expect(down(2)).toBeGreaterThan(down(1) * 1.3);
+});
